@@ -3,9 +3,9 @@
 // 1. CONFIGURATION
 // ==========================================
 
-    const APP_VERSION = "2.2.5";
+    const APP_VERSION = "2.2.4";
 const RELEASE_NOTES = {
-        "2.2.5": {
+        "2.2.4": {
             title: "Release Notes",
             notes: [
                 "🔑 Improved Skyplan token prompt with auto-quote cleaning & smooth background refresh",
@@ -26,7 +26,7 @@ const RELEASE_NOTES = {
     const LOCKOUT_TIME = 15 * 60 * 1000; // 15 minutes
     const AUDIT_LOG_KEY = 'efb_audit_log';
     const MAX_LOG_ENTRIES = 1000;
-    const EXPECTED_SW_HASH = 'e28bdd7d8994744a329b95973b648beb68a4fe9d8d315790ff57c8ad45ce8f3e';
+    const EXPECTED_SW_HASH = '09a25c7995b9a991d6d7ee61b12362cf2185ef7979e2ff09a8a60bf91d7d0f87';
     const SW_HASH_STORAGE_KEY = 'efb_sw_hash_cache';
     const PERSISTENT_INPUT_IDS = [
         'front-atis', 'front-atc', 'front-altm1', 'front-stby', 'front-altm2',
@@ -4836,21 +4836,17 @@ const RELEASE_NOTES = {
                 let day = '05';
 
                 if (dateVal) {
-                    // Split by common date separators: '-', '/', or '.'
                     const parts = dateVal.split(/[-/.]/);
                     
                     if (parts.length === 3) {
                         if (parts[0].length === 4) {
-                            // Format: YYYY-MM-DD
                             month = parts[1].padStart(2, '0');
                             day = parts[2].padStart(2, '0');
                         } else if (parts[2].length === 4 || parts[2].length === 2) {
-                            // Format: DD-MM-YYYY or DD-MM-YY
                             day = parts[0].padStart(2, '0');
                             month = parts[1].padStart(2, '0');
                         }
                     } else {
-                        // Fallback parse if string is standard
                         const d = new Date(dateVal);
                         if (!isNaN(d.getTime())) {
                             month = String(d.getMonth() + 1).padStart(2, '0');
@@ -4881,7 +4877,7 @@ const RELEASE_NOTES = {
 
             let captainNameStr = localStorage.getItem('efb_captain_name') || '';
             if (!captainNameStr) {
-                const captObj = activeCrewList.find(m => m.Position === 'CP');
+                const captObj = activeCrewList.find(m => ['CP', 'CAPT', 'PIC', 'P1'].includes(String(m.Position || '').toUpperCase()));
                 if (captObj) captainNameStr = `${captObj.FirstName} ${captObj.LastName}`.trim();
             }
 
@@ -4904,7 +4900,7 @@ const RELEASE_NOTES = {
                     
                     let val = keys.map(k => leg[k]).find(v => v !== undefined && v !== null && v !== "");
                     
-                    if (!val && idx === 0) { // Fallback to DOM for first leg
+                    if (!val && idx === 0) {
                         for (const key of keys) {
                             const domEl = document.getElementById(key);
                             if (domEl) {
@@ -4925,7 +4921,6 @@ const RELEASE_NOTES = {
                 });
             };
 
-            // ── SPECIFIC ANCHOR DERIVATION FOR STA (Between STD & ATD) ──
             const stdAnchor = findAnchor(textItems, 'STD');
             const atdAnchor = findAnchor(textItems, 'ATD');
             let staAnchor = null;
@@ -4939,7 +4934,6 @@ const RELEASE_NOTES = {
                 staAnchor[4] = stdAnchor[4] + 35;
             }
 
-            // ── SPECIFIC ANCHOR DERIVATION FOR MA (Between LD & FlAlt) ──
             const ldAnchor = findAnchor(textItems, 'LD');
             const flAltAnchor = findAnchor(textItems, 'FlAlt');
             let maAnchor = null;
@@ -5015,7 +5009,7 @@ const RELEASE_NOTES = {
                 } catch (e) { console.warn("Signature skipped"); }
             }
 
-            // 7. DRAW CREW ROSTER (ALWAYS PRINTS STAFF NO, POSITION, NAMES & OP)
+            // 7. DRAW CREW ROSTER (SEQUENCE ENFORCED: CP -> FO -> IS -> OTHERS)
             const crewCols = {};
             ['DUTY', 'Duty time', 'Night duty', 'Alwd. time', 'LEGS'].forEach(k => {
                 const a = findAnchor(textItems, k);
@@ -5035,18 +5029,30 @@ const RELEASE_NOTES = {
 
             const fcStartMins = typeof parseTimeString === 'function' ? parseTimeString(el('j-duty-start')?.value) : 0;
             const ccStartMins = typeof parseTimeString === 'function' ? parseTimeString(el('j-cc-duty-start')?.value) : 0;
-            
-            // Separate Flight Deck from Cabin Crew
-            const flightDeckPositions = ['CP', 'FO', 'P1', 'P2', 'SO'];
-            const uniquePilots = activeCrewList.filter(m => flightDeckPositions.includes(m.Position));
-            const uniqueCabin = activeCrewList.filter(m => !flightDeckPositions.includes(m.Position));
-            const sortedCrew = [...uniquePilots, ...uniqueCabin];
+
+            const flightDeckPositions = ['CP', 'FO', 'P1', 'P2', 'SO', 'CAPT', 'PIC', 'SIC'];
+
+            // ── STRICT RANK ORDER SORTING: CP -> FO -> IS -> OTHERS ──
+            const positionRank = {
+                'CP': 1, 'CAPT': 1, 'PIC': 1, 'P1': 1,
+                'FO': 2, 'SIC': 2, 'P2': 2,
+                'SO': 3,
+                'IS': 4, 'IFS': 4, 'CS': 4, 'PU': 4, 'PURSER': 4
+            };
+
+            const getCrewRank = (posStr) => {
+                const p = String(posStr || '').trim().toUpperCase();
+                return positionRank[p] ?? 99; // 99 for standard Cabin Crew/others
+            };
+
+            const sortedCrew = [...activeCrewList].sort((a, b) => getCrewRank(a.Position) - getCrewRank(b.Position));
 
             const extractEmpId = m => m.EmployeeID || m.EmployeeId || m.StaffNo || m.StaffNumber || m.Code || m.Id || '';
 
             sortedCrew.forEach((member, i) => {
                 const y = crewBaselineY - (i * (JOURNEY_CONFIG?.rowGap || 17));
-                const isFC = flightDeckPositions.includes(member.Position);
+                const posUpper = String(member.Position || '').trim().toUpperCase();
+                const isFC = flightDeckPositions.includes(posUpper);
                 const myStart = isFC ? fcStartMins : ccStartMins;
 
                 if (crewCols['DUTY']) {
@@ -5054,7 +5060,7 @@ const RELEASE_NOTES = {
                     const staffNo = String(extractEmpId(member)).toUpperCase();
 
                     page.drawText(staffNo, { x: opX - 175, y, size: nameFontSize, font });
-                    page.drawText(String(member.Position || '').toUpperCase(), { x: opX - 140, y, size: nameFontSize, font });
+                    page.drawText(posUpper, { x: opX - 140, y, size: nameFontSize, font });
                     page.drawText(`${member.FirstName || ''} ${member.LastName || ''}`.trim().toUpperCase(), { x: opX - 125, y, size: nameFontSize, font });
                     page.drawText("OP", { x: opX, y, size: nameFontSize, font });
                 }
@@ -7465,7 +7471,7 @@ async function fetchFlightIdFromRoster(flightDateStr, flightNumberRaw, depIcaoRa
 async function sendTripInfo() {
     const token = await getValidSkyplanToken();
     if (!token) {
-        showToast('Missing Skyplan token. Set it via console.', 'error');
+        showToast('Missing Skyplan token.', 'error');
         return;
     }
 
@@ -7496,9 +7502,17 @@ async function sendTripInfo() {
     const activeFuelData = window.fuelData || (typeof fuelData !== 'undefined' ? fuelData : []);
     const tripItem = activeFuelData.find(i => i.name === 'TRIP');
     const tripTimeRaw = tripItem ? tripItem.time : '';
-    const tripTime = tripTimeRaw ? tripTimeRaw.replace('.', ':') : '00:00';
+    
+    // Ensure HH:MM time format
+    let tripTime = '00:00';
+    if (tripTimeRaw) {
+        const cleanTime = tripTimeRaw.replace('.', ':').trim();
+        const parts = cleanTime.split(':');
+        if (parts.length === 2) {
+            tripTime = `${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}`;
+        }
+    }
 
-    // Robust extraction for view-pic-block (handles both inputs and text blocks)
     const picBlockElem = document.getElementById('view-pic-block');
     let picBlockVal = NaN;
     if (picBlockElem) {
@@ -7510,7 +7524,7 @@ async function sendTripInfo() {
     const taxiItem = activeFuelData.find(i => i.name === 'TAXI');
     const taxiFuel = taxiItem ? parseInt(taxiItem.fuel) || 0 : 0;
     const tripFuel = tripItem ? parseInt(tripItem.fuel) || 0 : 0;
-    const takeOffFuel = rampFuel - taxiFuel;
+    const takeOffFuel = Math.max(0, rampFuel - taxiFuel);
 
     const ofpRequest = window.ofpRequestNumber || (typeof ofpRequestNumber !== 'undefined' ? ofpRequestNumber : '');
     
@@ -7520,16 +7534,21 @@ async function sendTripInfo() {
 
     if (crewInfo) {
         if (crewInfo.captainName) defaultCaptain = crewInfo.captainName;
-        if (crewInfo.fcCount) {
-            fcCount = crewInfo.fcCount;
-            const fcInput = document.getElementById('j-fc-count');
-            if (fcInput) fcInput.value = fcCount;
+        if (crewInfo.fcCount) fcCount = crewInfo.fcCount;
+        if (crewInfo.ccCount >= 0) ccCount = crewInfo.ccCount;
+    }
+
+    // Extract signature image if available, or generate minimal valid 1x1 Base64 PNG
+    let signBase64 = '';
+    try {
+        if (typeof pads !== 'undefined' && pads?.main?.pad && !pads.main.pad.isEmpty()) {
+            signBase64 = pads.main.pad.toDataURL('image/png').replace(/^data:image\/png;base64,/, '');
         }
-        if (crewInfo.ccCount >= 0) {
-            ccCount = crewInfo.ccCount;
-            const ccInput = document.getElementById('j-cc-count');
-            if (ccInput) ccInput.value = ccCount;
-        }
+    } catch (e) {}
+
+    // Minimal valid 1x1 transparent PNG Base64 fallback if empty
+    if (!signBase64) {
+        signBase64 = "iVBORw0KGgoAAAANSU5EUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
     }
 
     const bodyHTML = `
@@ -7608,7 +7627,7 @@ async function sendTripInfo() {
             if (finalCapt) localStorage.setItem('efb_captain_name', finalCapt);
 
             const payload = {
-                ExternalFlightID: externalFlightId,
+                ExternalFlightID: Number(externalFlightId),
                 CaptainFullName: finalCapt,
                 MaximumTakeOffWeightKg: finalMTOW,
                 MaximumLandingWeightKg: finalMLW,
@@ -7629,13 +7648,13 @@ async function sendTripInfo() {
                     if (!user) {
                         try {
                             const decoded = decodeJWT(token);
-                            user = decoded.preferred_username;
+                            user = decoded.preferred_username || decoded.sub;
                         } catch(e) {}
                     }
                     return user || 'unknown_user';
                 })(),
                 CreatedDateTime: new Date().toISOString(),
-                Base64SignImage: ''
+                Base64SignImage: signBase64
             };
 
             showToast('Sending data to Skyplan...', 'info');
@@ -7671,7 +7690,7 @@ async function sendTripInfo() {
         const updateTOF = () => {
             const r = parseInt(rampInput.value) || 0;
             const t = parseInt(taxiInput.value) || 0;
-            tofInput.value = r - t;
+            tofInput.value = Math.max(0, r - t);
         };
 
         if (rampInput && taxiInput && tofInput) {
@@ -8466,15 +8485,15 @@ function getDepartureICAO(routeStr) {
     async function uploadOFPToSkyplan(pdfBytes, filename) {
         let extId = window.currentExternalFlightId || localStorage.getItem('activeExternalFlightId');
         
-        if (!extId) {
-            const fltRaw = document.getElementById('j-flt')?.value || document.getElementById('view-flt')?.innerText || '';
-            const dateRaw = document.getElementById('j-date')?.value || document.getElementById('view-date')?.innerText || '';
-            const depRaw = document.getElementById('j-dep')?.value || document.getElementById('view-dep')?.innerText || '';
-            
-            if (fltRaw && dateRaw && depRaw && typeof fetchFlightIdFromRoster === 'function') {
-                extId = await fetchFlightIdFromRoster(dateRaw, fltRaw, depRaw);
-                if (extId) window.currentExternalFlightId = extId;
-            }
+        // 1. Gather flight details from DOM or state
+        const fltRaw = (document.getElementById('j-flt')?.value || document.getElementById('view-flt')?.innerText || '').trim();
+        const dateRaw = (document.getElementById('j-date')?.value || document.getElementById('view-date')?.innerText || '').trim();
+        const depRaw = (document.getElementById('j-dep')?.value || document.getElementById('view-dep')?.innerText || '').trim();
+        const arrRaw = (document.getElementById('j-arr')?.value || document.getElementById('view-arr')?.innerText || '').trim();
+
+        if (!extId && fltRaw && dateRaw && depRaw && typeof fetchFlightIdFromRoster === 'function') {
+            extId = await fetchFlightIdFromRoster(dateRaw, fltRaw, depRaw);
+            if (extId) window.currentExternalFlightId = extId;
         }
 
         if (!extId) {
@@ -8486,9 +8505,44 @@ function getDepartureICAO(routeStr) {
             throw new Error("Skyplan token missing or expired. Please log in again.");
         }
 
+        // 2. Format Carrier & 4-Digit Zero-Padded Flight Number (e.g., KC979 -> KZR0979)
+        let carrier = 'KZR';
+        if (fltRaw.toUpperCase().startsWith('FS')) carrier = 'FS';
+        if (fltRaw.toUpperCase().startsWith('AYN')) carrier = 'AYN';
+
+        const digitsOnly = fltRaw.replace(/\D/g, '');
+        const paddedFltNum = digitsOnly ? digitsOnly.padStart(4, '0') : '0000';
+        const formattedFlightCode = `${carrier}${paddedFltNum}`;
+
+        // 3. Format Date (YYYY-MM-DD)
+        let formattedDate = 'UnknownDate';
+        if (dateRaw) {
+            const dateObj = new Date(dateRaw);
+            if (!isNaN(dateObj.getTime())) {
+                formattedDate = dateObj.toISOString().slice(0, 10);
+            } else {
+                formattedDate = dateRaw.replace(/[/.]/g, '-');
+            }
+        }
+
+        // 4. Format Routing (e.g., UACC-UARR)
+        const depIcao = depRaw.replace(/[^A-Z]/ig, '').toUpperCase() || 'XXXX';
+        const arrIcao = arrRaw.replace(/[^A-Z]/ig, '').toUpperCase() || 'XXXX';
+        const routingStr = `${depIcao}-${arrIcao}`;
+
+        // 5. Extract OFP Request Number
+        const ofpReq = window.ofpRequestNumber || document.getElementById('j-ofp-req')?.value || '01';
+
+        // 6. Build Official Skyplan Structured Filename
+        // Structure: KZR0979_2026-08-04_UACC-UARR-01_450213_FILLED_1785845587087.pdf
+        const skyplanCompliantFilename = `${formattedFlightCode}_${formattedDate}_${routingStr}-${ofpReq}_${extId}_FILLED_${Date.now()}.pdf`;
+
+        console.log("[Skyplan Upload] Sending structured file:", skyplanCompliantFilename);
+
+        // 7. Prepare and send Multipart Request
         const blob = new Blob([pdfBytes], { type: 'application/pdf' });
         const formData = new FormData();
-        formData.append('file', blob, filename);
+        formData.append('file', blob, skyplanCompliantFilename);
 
         const uploadUrl = `https://kcskyplanapi.airastana.com/api/v1/flights/${extId}/ofp/upload`;
 
