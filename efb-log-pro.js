@@ -4730,384 +4730,385 @@ const RELEASE_NOTES = {
     }
 
     window.downloadJourneyLog = async function(mode = 'download') {
-        if (!dailyLegs || dailyLegs.length === 0) return showToast("No legs to print.", "error");
+    if (!dailyLegs || dailyLegs.length === 0) return showToast("No legs to print.", "error");
 
-        try {
-            if (typeof logSecurityEvent === 'function') {
-                await logSecurityEvent('JOURNEY_LOG_GENERATE', { mode, legCount: dailyLegs.length });
+    try {
+        if (typeof logSecurityEvent === 'function') {
+            await logSecurityEvent('JOURNEY_LOG_GENERATE', { mode, legCount: dailyLegs.length });
+        }
+
+        if (!journeyLogTemplateBytes || journeyLogTemplateBytes.byteLength === 0) {
+            journeyLogTemplateBytes = await loadBuiltInTemplate();
+            if (!journeyLogTemplateBytes) {
+                if (typeof isFinalizingJourneyLog !== 'undefined') isFinalizingJourneyLog = false;
+                return; 
             }
+        }
 
-            if (!journeyLogTemplateBytes || journeyLogTemplateBytes.byteLength === 0) {
-                journeyLogTemplateBytes = await loadBuiltInTemplate();
-                if (!journeyLogTemplateBytes) {
-                    if (typeof isFinalizingJourneyLog !== 'undefined') isFinalizingJourneyLog = false;
-                    return; 
-                }
-            }
+        // 1. EXTRACT UNIQUE CREW MEMBERS ACROSS ALL SECTORS
+        let activeCrewList = getUniqueDayCrew(dailyLegs);
 
-            // 1. EXTRACT UNIQUE CREW MEMBERS ACROSS ALL SECTORS
-            let activeCrewList = getUniqueDayCrew(dailyLegs);
+        // 2. SETUP PDF PARSER & CANVAS
+        const loadingTask = pdfjsLib.getDocument({ data: journeyLogTemplateBytes });
+        const textPdf = await loadingTask.promise;
+        const textPage = await textPdf.getPage(1);
+        const textContent = await textPage.getTextContent();
+        const textItems = textContent.items;
 
-            // 2. SETUP PDF PARSER & CANVAS
-            const loadingTask = pdfjsLib.getDocument({ data: journeyLogTemplateBytes });
-            const textPdf = await loadingTask.promise;
-            const textPage = await textPdf.getPage(1);
-            const textContent = await textPage.getTextContent();
-            const textItems = textContent.items;
+        const pdfDoc = await PDFLib.PDFDocument.load(journeyLogTemplateBytes);
+        const page = pdfDoc.getPages()[0];
+        const font = await pdfDoc.embedFont(PDFLib.StandardFonts.HelveticaBold);
+        
+        const isIpadMode = document.getElementById('chk-ipad-mode')?.checked;
+        if (!isIpadMode) page.setRotation(PDFLib.degrees(0));
 
-            const pdfDoc = await PDFLib.PDFDocument.load(journeyLogTemplateBytes);
-            const page = pdfDoc.getPages()[0];
-            const font = await pdfDoc.embedFont(PDFLib.StandardFonts.HelveticaBold);
-            
-            const isIpadMode = document.getElementById('chk-ipad-mode')?.checked;
-            if (!isIpadMode) page.setRotation(PDFLib.degrees(0));
+        const templateRows = parseInt(document.getElementById('j-template-rows')?.value || "4");
+        const rowGap = JOURNEY_CONFIG?.rowGap || 15; 
+        const nameFontSize = JOURNEY_CONFIG?.fontSize || 8; 
 
-            const templateRows = parseInt(document.getElementById('j-template-rows')?.value || "4");
-            const rowGap = JOURNEY_CONFIG?.rowGap || 15; 
-            const nameFontSize = JOURNEY_CONFIG?.fontSize || 8; 
-
-            // Check if user set "Hide Crew Duty Data" in Settings
-            const settings = JSON.parse(localStorage.getItem('efb_settings') || '{}');
-            const shouldHideDutyTimes = settings.hideAllDuty === true;
-            
-            // 3. ONLINE FALLBACK FETCH (IF CREW IS COMPLETELY EMPTY)
-            if (activeCrewList.length === 0) {
-                try {
-                    const token = typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken() : null;
-                    if (token) {
-                        let extId = window.currentExternalFlightId;
-                        if (!extId && dailyLegs[0]) {
-                            const fltRaw = el('j-flt')?.value || '';
-                            const dateRaw = el('j-date')?.value || '';
-                            const depRaw = dailyLegs[0]['j-dep'] || '';
-                            if (fltRaw && dateRaw && depRaw && typeof fetchFlightIdFromRoster === 'function') {
-                                extId = await fetchFlightIdFromRoster(dateRaw, fltRaw, depRaw);
-                                window.currentExternalFlightId = extId;
-                            }
-                        }
-                        
-                        if (extId) {
-                            const resp = await fetch('https://kcskyplanapi.airastana.com/api/v1/flights-crew-members', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                                body: JSON.stringify({ FlightIDs: [extId] })
-                            });
-                            if (resp.ok) {
-                                const data = await resp.json();
-                                const members = data.FlightsCrewMembers?.[0]?.CrewMembers || [];
-                                const flightDeck = members.filter(m => ['CP', 'FO', 'P1', 'P2', 'SO'].includes(m.Position));
-                                const cabinCrew = members.filter(m => !['CP', 'FO', 'P1', 'P2', 'SO'].includes(m.Position));
-                                window.crewData = [...flightDeck, ...cabinCrew];
-                                activeCrewList = getUniqueDayCrew(dailyLegs);
-                            }
+        // Check if user set "Hide Crew Duty Data" in Settings
+        const settings = JSON.parse(localStorage.getItem('efb_settings') || '{}');
+        const shouldHideDutyTimes = settings.hideAllDuty === true;
+        
+        // 3. ONLINE FALLBACK FETCH (IF CREW IS COMPLETELY EMPTY)
+        if (activeCrewList.length === 0) {
+            try {
+                const token = typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken() : null;
+                if (token) {
+                    let extId = window.currentExternalFlightId;
+                    if (!extId && dailyLegs[0]) {
+                        const fltRaw = el('j-flt')?.value || '';
+                        const dateRaw = el('j-date')?.value || '';
+                        const depRaw = dailyLegs[0]['j-dep'] || '';
+                        if (fltRaw && dateRaw && depRaw && typeof fetchFlightIdFromRoster === 'function') {
+                            extId = await fetchFlightIdFromRoster(dateRaw, fltRaw, depRaw);
+                            window.currentExternalFlightId = extId;
                         }
                     }
-                } catch(e) {
-                    console.warn("Failed to fetch crew manifest fallback:", e);
-                }
-            }
-
-            // 4. DRAW STATIC HEADERS
-            const headerAnchor = findAnchor(textItems, "AIR ASTANA/FLY ARYSTAN") || findAnchor(textItems, "AIR ASTANA");
-            if (headerAnchor) {
-                const now = new Date();
-                const day = String(now.getDate()).padStart(2, '0');
-                const month = String(now.getMonth() + 1).padStart(2, '0');
-                const year = now.getFullYear();
-                const hours = String(now.getHours()).padStart(2, '0');
-                const mins = String(now.getMinutes()).padStart(2, '0');
-                
-                const currentDateTimeStr = `${day}/${month}/${year} ${hours}:${mins}`;
-
-                page.drawText(currentDateTimeStr, { 
-                    x: headerAnchor[4] + 140, 
-                    y: headerAnchor[5], 
-                    size: nameFontSize, 
-                    font 
-                });
-            }
-
-            // ── DRAW JOURNEY LOG NO. (MM-DD - [FLT] - 1) ──
-            const jlAnchor = findAnchor(textItems, "Journey Log No./Задание на полет") || findAnchor(textItems, "Journey Log No.");
-            if (jlAnchor) {
-                const dateVal = (el('j-date')?.value || (dailyLegs[0] ? dailyLegs[0]['j-date'] : '') || '').trim();
-                
-                let month = '08';
-                let day = '05';
-
-                if (dateVal) {
-                    const parts = dateVal.split(/[-/.]/);
                     
-                    if (parts.length === 3) {
-                        if (parts[0].length === 4) {
-                            month = parts[1].padStart(2, '0');
-                            day = parts[2].padStart(2, '0');
-                        } else if (parts[2].length === 4 || parts[2].length === 2) {
-                            day = parts[0].padStart(2, '0');
-                            month = parts[1].padStart(2, '0');
+                    if (extId) {
+                        const resp = await fetch('https://kcskyplanapi.airastana.com/api/v1/flights-crew-members', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                            body: JSON.stringify({ FlightIDs: [extId] })
+                        });
+                        if (resp.ok) {
+                            const data = await resp.json();
+                            const members = data.FlightsCrewMembers?.[0]?.CrewMembers || [];
+                            const flightDeck = members.filter(m => ['CP', 'FO', 'P1', 'P2', 'SO'].includes(m.Position));
+                            const cabinCrew = members.filter(m => !['CP', 'FO', 'P1', 'P2', 'SO'].includes(m.Position));
+                            window.crewData = [...flightDeck, ...cabinCrew];
+                            activeCrewList = getUniqueDayCrew(dailyLegs);
                         }
-                    } else {
-                        const d = new Date(dateVal);
-                        if (!isNaN(d.getTime())) {
-                            month = String(d.getMonth() + 1).padStart(2, '0');
-                            day = String(d.getDate()).padStart(2, '0');
-                        }
+                    }
+                }
+            } catch(e) {
+                console.warn("Failed to fetch crew manifest fallback:", e);
+            }
+        }
+
+        // 4. DRAW STATIC HEADERS
+        const headerAnchor = findAnchor(textItems, "AIR ASTANA/FLY ARYSTAN") || findAnchor(textItems, "AIR ASTANA");
+        if (headerAnchor) {
+            const now = new Date();
+            const day = String(now.getDate()).padStart(2, '0');
+            const month = String(now.getMonth() + 1).padStart(2, '0');
+            const year = now.getFullYear();
+            const hours = String(now.getHours()).padStart(2, '0');
+            const mins = String(now.getMinutes()).padStart(2, '0');
+            
+            const currentDateTimeStr = `${day}/${month}/${year} ${hours}:${mins}`;
+
+            page.drawText(currentDateTimeStr, { 
+                x: headerAnchor[4] + 140, 
+                y: headerAnchor[5], 
+                size: nameFontSize, 
+                font 
+            });
+        }
+
+        // ── DRAW JOURNEY LOG NO. (MM-DD - [FLT] - 1) ──
+        const jlAnchor = findAnchor(textItems, "Journey Log No./Задание на полет") || findAnchor(textItems, "Journey Log No.");
+        if (jlAnchor) {
+            const dateVal = (el('j-date')?.value || (dailyLegs[0] ? dailyLegs[0]['j-date'] : '') || '').trim();
+            
+            let month = '08';
+            let day = '05';
+
+            if (dateVal) {
+                const parts = dateVal.split(/[-/.]/);
+                
+                if (parts.length === 3) {
+                    if (parts[0].length === 4) {
+                        month = parts[1].padStart(2, '0');
+                        day = parts[2].padStart(2, '0');
+                    } else if (parts[2].length === 4 || parts[2].length === 2) {
+                        day = parts[0].padStart(2, '0');
+                        month = parts[1].padStart(2, '0');
                     }
                 } else {
-                    const now = new Date();
-                    month = String(now.getMonth() + 1).padStart(2, '0');
-                    day = String(now.getDate()).padStart(2, '0');
+                    const d = new Date(dateVal);
+                    if (!isNaN(d.getTime())) {
+                        month = String(d.getMonth() + 1).padStart(2, '0');
+                        day = String(d.getDate()).padStart(2, '0');
+                    }
                 }
-
-                const rawFlt = el('j-flt')?.value || el('view-flt')?.innerText || (dailyLegs[0] ? dailyLegs[0]['j-flt'] : '') || '';
-                const fltDigits = rawFlt.replace(/[^0-9]/g, '') || rawFlt.trim();
-
-                const journeyLogNoStr = `${month}-${day} - ${fltDigits} - 1`;
-
-                page.drawText(journeyLogNoStr, {
-                    x: jlAnchor[4] + 140,
-                    y: jlAnchor[5],
-                    size: nameFontSize,
-                    font
-                });
+            } else {
+                const now = new Date();
+                month = String(now.getMonth() + 1).padStart(2, '0');
+                day = String(now.getDate()).padStart(2, '0');
             }
 
-            const catAnchor = findAnchor(textItems, "L/T");
-            if (catAnchor) page.drawText("75/125", { x: catAnchor[4] - 30, y: catAnchor[5], size: nameFontSize, font });
+            const rawFlt = el('j-flt')?.value || el('view-flt')?.innerText || (dailyLegs[0] ? dailyLegs[0]['j-flt'] : '') || '';
+            const fltDigits = rawFlt.replace(/[^0-9]/g, '') || rawFlt.trim();
 
-            let captainNameStr = localStorage.getItem('efb_captain_name') || '';
-            if (!captainNameStr) {
-                const captObj = activeCrewList.find(m => ['CP', 'CAPT', 'PIC', 'P1'].includes(String(m.Position || '').toUpperCase()));
-                if (captObj) captainNameStr = `${captObj.FirstName} ${captObj.LastName}`.trim();
+            const journeyLogNoStr = `${month}-${day} - ${fltDigits} - 1`;
+
+            page.drawText(journeyLogNoStr, {
+                x: jlAnchor[4] + 140,
+                y: jlAnchor[5],
+                size: nameFontSize,
+                font
+            });
+        }
+
+        const catAnchor = findAnchor(textItems, "L/T");
+        if (catAnchor) page.drawText("75/125", { x: catAnchor[4] - 30, y: catAnchor[5], size: nameFontSize, font });
+
+        let captainNameStr = localStorage.getItem('efb_captain_name') || '';
+        if (!captainNameStr) {
+            const captObj = activeCrewList.find(m => ['CP', 'CAPT', 'PIC', 'P1'].includes(String(m.Position || '').toUpperCase()));
+            if (captObj) captainNameStr = `${captObj.FirstName} ${captObj.LastName}`.trim();
+        }
+
+        if (captainNameStr) {
+            const capAnchor = findAnchor(textItems, "Captain/KBC:");
+            if (capAnchor) {
+                page.drawText(captainNameStr.toUpperCase(), { x: capAnchor[4] + 50, y: capAnchor[5], size: nameFontSize, font });
             }
+        }
 
-            if (captainNameStr) {
-                const capAnchor = findAnchor(textItems, "Captain/KBC:");
-                if (capAnchor) {
-                    page.drawText(captainNameStr.toUpperCase(), { x: capAnchor[4] + 50, y: capAnchor[5], size: nameFontSize, font });
-                }
-            }
+        // 5. DRAW DYNAMIC HEADERS & LEGS
+        const headerDrop = 16; 
+        const drawLegData = (anchor, shiftX, keys, baselineY) => {
+            if (!anchor) return;
+            const colX = anchor[4] + shiftX;
+            const baseY = baselineY ?? (anchor[5] - headerDrop);
 
-            // 5. DRAW DYNAMIC HEADERS & LEGS
-            const headerDrop = 16; 
-            const drawLegData = (anchor, shiftX, keys, baselineY) => {
-                if (!anchor) return;
-                const colX = anchor[4] + shiftX;
-                const baseY = baselineY ?? (anchor[5] - headerDrop);
-
-                dailyLegs.forEach((leg, idx) => {
-                    if (idx >= templateRows) return;
-                    
-                    let val = keys.map(k => leg[k]).find(v => v !== undefined && v !== null && v !== "");
-                    
-                    if (!val && idx === 0) {
-                        for (const key of keys) {
-                            const domEl = document.getElementById(key);
-                            if (domEl) {
-                                val = domEl.value || domEl.textContent;
-                                if (val) break;
-                            }
+            dailyLegs.forEach((leg, idx) => {
+                if (idx >= templateRows) return;
+                
+                let val = keys.map(k => leg[k]).find(v => v !== undefined && v !== null && v !== "");
+                
+                if (!val && idx === 0) {
+                    for (const key of keys) {
+                        const domEl = document.getElementById(key);
+                        if (domEl) {
+                            val = domEl.value || domEl.textContent;
+                            if (val) break;
                         }
                     }
-
-                    if (val && String(val).trim() !== "") {
-                        page.drawText(String(val).trim().toUpperCase(), { 
-                            x: colX, 
-                            y: baseY - (idx * rowGap), 
-                            size: nameFontSize, 
-                            font 
-                        });
-                    }
-                });
-            };
-
-            const stdAnchor = findAnchor(textItems, 'STD');
-            const atdAnchor = findAnchor(textItems, 'ATD');
-            let staAnchor = null;
-
-            if (stdAnchor && atdAnchor) {
-                const staX = (stdAnchor[4] + atdAnchor[4]) / 2;
-                staAnchor = [...stdAnchor];
-                staAnchor[4] = staX;
-            } else if (stdAnchor) {
-                staAnchor = [...stdAnchor];
-                staAnchor[4] = stdAnchor[4] + 35;
-            }
-
-            const ldAnchor = findAnchor(textItems, 'LD');
-            const flAltAnchor = findAnchor(textItems, 'FlAlt');
-            let maAnchor = null;
-
-            if (ldAnchor && flAltAnchor) {
-                const maX = (ldAnchor[4] + flAltAnchor[4]) / 2;
-                maAnchor = [...ldAnchor];
-                maAnchor[4] = maX;
-            } else if (ldAnchor) {
-                maAnchor = [...ldAnchor];
-                maAnchor[4] = ldAnchor[4] + 35;
-            }
-
-            // Top Headers
-            [
-                { anchor: findAnchor(textItems, 'Date'), shiftX: -10, keys: ['j-date'] },
-                { anchor: findAnchor(textItems, 'flight'), shiftX: -8, keys: ['j-flt'] },
-                { anchor: findAnchor(textItems, 'Ac.Reg'), shiftX: -5, keys: ['j-reg'] },
-                { anchor: findAnchor(textItems, 'Dep'), shiftX: -5, keys: ['j-dep'] },
-                { anchor: findAnchor(textItems, 'Arr'), shiftX: -5, keys: ['j-arr'] },
-                { anchor: stdAnchor, shiftX: -5, keys: ['j-std'] },
-                { anchor: staAnchor, shiftX: -5, keys: ['j-sta'] }
-            ].forEach(h => drawLegData(h.anchor, h.shiftX, h.keys));
-
-            // Main & Fuel Tables
-            const mainRefY = (atdAnchor || findAnchor(textItems, 'TKOF') || [0,0,0,0,0, 680 + headerDrop])[5] - headerDrop;
-            const fuelRefY = (findAnchor(textItems, 'Init') || findAnchor(textItems, 'UplfW') || [0,0,0,0,0, 480 + headerDrop])[5] - headerDrop;
-
-            const logColumnDefs = [
-                { search: 'ATD', keys: ['j-atd'], shiftX: -5, category: 'main' },
-                { search: 'ATA', keys: ['j-in'], shiftX: -5, category: 'main' },
-                { search: 'Off-Block', keys: ['j-out'], shiftX: -5, category: 'main' },
-                { search: 'TKOF', keys: ['j-off'], shiftX: -5, category: 'main' },
-                { search: 'TDWN', keys: ['j-on'], shiftX: -5, category: 'main' },
-                { search: 'Blk', keys: ['j-block'], shiftX: -5, category: 'main' },
-                { search: 'Flt', keys: ['j-flight'], shiftX: -5, category: 'main' },
-                { search: 'NtBLK', keys: ['j-night'], shiftX: -5, category: 'main' },
-                { search: 'TO', keys: ['j-to'], shiftX: -5, category: 'main' },
-                { search: 'LD', keys: ['j-ldg'], shiftX: -5, category: 'main' },
-                { anchor: maAnchor, search: 'MA', keys: ['j-ldg-type'], shiftX: -5, category: 'main' },
-                { search: 'FlAlt', keys: ['j-flt-alt'], shiftX: -5, category: 'main' },
-                { search: 'DETAIL', keys: ['j-ldg-detail'], shiftX: -5, category: 'main' },
-                { search: 'Init', keys: ['j-init'], shiftX: -5, category: 'fuel' },
-                { search: 'UplfW', keys: ['j-uplift-w'], shiftX: -5, category: 'fuel' },
-                { search: 'UplfV', keys: ['j-uplift-vol'], shiftX: -5, category: 'fuel' },
-                { search: 'Calc Ramp', keys: ['j-calc-ramp'], shiftX: -2, category: 'fuel' },
-                { search: 'Act Ramp', keys: ['j-act-ramp'], shiftX: -2, category: 'fuel' },
-                { search: 'Stdn', keys: ['j-shut'], shiftX: -5, category: 'fuel' },
-                { search: 'Burn', keys: ['j-burn'], shiftX: -5, category: 'fuel' },
-                { search: 'Fuel Disc', keys: ['j-disc'], shiftX: -2, category: 'fuel' },
-                { search: 'Slip 1', keys: ['j-slip'], shiftX: -5, category: 'fuel' },
-                { search: 'Slip 2', keys: ['j-slip-2'], shiftX: -5, category: 'fuel' },
-                { search: 'ADL', keys: ['j-adl'], shiftX: -5, category: 'fuel' },
-                { search: 'CHL', keys: ['j-chl'], shiftX: -5, category: 'fuel' },
-                { search: 'INF', keys: ['j-inf'], shiftX: -5, category: 'fuel' },
-                { search: 'Cargo', keys: ['j-cargo'], shiftX: -5, category: 'fuel' },
-                { search: 'Mail', keys: ['j-mail'], shiftX: -5, category: 'fuel' },
-                { search: 'BAG', keys: ['j-bag'], shiftX: -5, category: 'fuel' },
-                { search: 'ZFW', keys: ['j-zfw'], shiftX: -5, category: 'fuel' }
-            ];
-
-            logColumnDefs.forEach(col => {
-                const colAnchor = col.anchor || findAnchor(textItems, col.search);
-                drawLegData(colAnchor, col.shiftX, col.keys, col.category === 'fuel' ? fuelRefY : mainRefY);
-            });
-
-            // 6. DRAW SIGNATURE
-            const sigAnchor = findAnchor(textItems, "Captain's Signature");
-            if (sigAnchor && pads?.main?.pad && !pads.main.pad.isEmpty()) {
-                try {
-                    const sigImage = await pdfDoc.embedPng(pads.main.pad.toDataURL());
-                    page.drawImage(sigImage, { x: sigAnchor[4] + 120, y: sigAnchor[5] - 15, width: 200, height: 50 });
-                } catch (e) { console.warn("Signature skipped"); }
-            }
-
-            // 7. DRAW CREW ROSTER (SEQUENCE ENFORCED: CP -> FO -> IS -> OTHERS)
-            const crewCols = {};
-            ['DUTY', 'Duty time', 'Night duty', 'Alwd. time', 'LEGS'].forEach(k => {
-                const a = findAnchor(textItems, k);
-                if (a) crewCols[k] = a[4];
-            });
-
-            let crewBaselineY = (findAnchor(textItems, 'DUTY') || findAnchor(textItems, 'OP') || [0,0,0,0,0, 333 + headerDrop])[5] - headerDrop;
-            const sectorsString = 'x'.repeat(dailyLegs.filter(l => l['j-flt'] || l['j-dep']).length);
-
-            const getFDP = (startMins) => {
-                const onBlocksMins = dailyLegs[dailyLegs.length-1] ? (typeof parseTimeString === 'function' ? parseTimeString(dailyLegs[dailyLegs.length-1]['j-in']) : 0) : null;
-                if (onBlocksMins == null) return "";
-                let diff = onBlocksMins - startMins;
-                if (diff < 0) diff += 1440;
-                return typeof minsToTime === 'function' ? minsToTime(diff) : "";
-            };
-
-            const fcStartMins = typeof parseTimeString === 'function' ? parseTimeString(el('j-duty-start')?.value) : 0;
-            const ccStartMins = typeof parseTimeString === 'function' ? parseTimeString(el('j-cc-duty-start')?.value) : 0;
-
-            const flightDeckPositions = ['CP', 'FO', 'P1', 'P2', 'SO', 'CAPT', 'PIC', 'SIC'];
-
-            // ── STRICT RANK ORDER SORTING: CP -> FO -> IS -> OTHERS ──
-            const positionRank = {
-                'CP': 1, 'CAPT': 1, 'PIC': 1, 'P1': 1,
-                'FO': 2, 'SIC': 2, 'P2': 2,
-                'SO': 3,
-                'IS': 4, 'IFS': 4, 'CS': 4, 'PU': 4, 'PURSER': 4
-            };
-
-            const getCrewRank = (posStr) => {
-                const p = String(posStr || '').trim().toUpperCase();
-                return positionRank[p] ?? 99; // 99 for standard Cabin Crew/others
-            };
-
-            const sortedCrew = [...activeCrewList].sort((a, b) => getCrewRank(a.Position) - getCrewRank(b.Position));
-
-            const extractEmpId = m => m.EmployeeID || m.EmployeeId || m.StaffNo || m.StaffNumber || m.Code || m.Id || '';
-
-            sortedCrew.forEach((member, i) => {
-                const y = crewBaselineY - (i * (JOURNEY_CONFIG?.rowGap || 17));
-                const posUpper = String(member.Position || '').trim().toUpperCase();
-                const isFC = flightDeckPositions.includes(posUpper);
-                const myStart = isFC ? fcStartMins : ccStartMins;
-
-                if (crewCols['DUTY']) {
-                    const opX = crewCols['DUTY'];
-                    const staffNo = String(extractEmpId(member)).toUpperCase();
-
-                    page.drawText(staffNo, { x: opX - 175, y, size: nameFontSize, font });
-                    page.drawText(posUpper, { x: opX - 140, y, size: nameFontSize, font });
-                    page.drawText(`${member.FirstName || ''} ${member.LastName || ''}`.trim().toUpperCase(), { x: opX - 125, y, size: nameFontSize, font });
-                    page.drawText("OP", { x: opX, y, size: nameFontSize, font });
                 }
-                
-                // ONLY print Duty Times, FDP Limits & Sectors if "Hide Crew Duty Data" is unchecked
-                if (!shouldHideDutyTimes) {
-                    if (crewCols['Duty time']) page.drawText(getFDP(myStart), { x: crewCols['Duty time'], y, size: nameFontSize, font });
-                    if (crewCols['Night duty']) page.drawText(typeof getNightDutyForCrew === 'function' ? getNightDutyForCrew(myStart) : '', { x: crewCols['Night duty'], y, size: nameFontSize, font });
-                    if (crewCols['Alwd. time']) page.drawText(isFC ? (el('j-max-fdp')?.value || '') : (el('j-cc-max-fdp-hidden')?.value || ''), { x: crewCols['Alwd. time'], y, size: nameFontSize, font });
-                    if (crewCols['LEGS']) page.drawText(sectorsString, { x: crewCols['LEGS'], y, size: nameFontSize, font });
+
+                if (val && String(val).trim() !== "") {
+                    page.drawText(String(val).trim().toUpperCase(), { 
+                        x: colX, 
+                        y: baseY - (idx * rowGap), 
+                        size: nameFontSize, 
+                        font 
+                    });
                 }
             });
+        };
 
-            // 8. FINAL SAVE AND EXPORT
-            const outBytes = await pdfDoc.save();
-            const fltStr = (el('j-flt')?.value || "FLT").replace(/\s+/g, '');
-            const filename = `JOURNEY_LOG_${fltStr}.pdf`;
+        const stdAnchor = findAnchor(textItems, 'STD');
+        const atdAnchor = findAnchor(textItems, 'ATD');
+        let staAnchor = null;
 
-            if (mode === 'email' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
-                await sharePdf(outBytes, filename, `Journey Log: ${fltStr}`, "Journey Log attached.");
-            } else {
-                if (typeof downloadBlob === 'function') downloadBlob(outBytes, filename);
-            }
-
-            const userChoice = await createModal({
-                title: 'Journey Log Generated',
-                message: '<div style="text-align:center;">Save this log and start a new day?<br>Click <strong>Save Log</strong> to store it permanently and clear leg data.<br>Click <strong>Keep Data</strong> to make changes and generate again.</div>',
-                confirmText: 'Save Log',
-                cancelText: 'Keep Data',
-                type: 'info',
-                icon: '📋',
-                centered: true
-            });
-
-            if (userChoice) {
-                const blob = new Blob([outBytes], { type: 'application/pdf' });
-                if (typeof saveJourneyLog === 'function') await saveJourneyLog(blob, { flight: fltStr, date: el('j-date')?.value || new Date().toISOString().slice(0,10), legCount: dailyLegs.length });
-                if (typeof showToast !== 'undefined') showToast('Journey log saved', 'success');
-                if (typeof performDataReset === 'function') await performDataReset(false, false);
-            }
-
-        } catch (e) {
-            console.error("Log Gen Error:", e);
-            if (typeof logSecurityEvent === 'function') await logSecurityEvent('JOURNEY_LOG_ERROR', { error: e.message, mode });
-            alert("Error generating Log: " + e.message);
+        if (stdAnchor && atdAnchor) {
+            const staX = (stdAnchor[4] + atdAnchor[4]) / 2;
+            staAnchor = [...stdAnchor];
+            staAnchor[4] = staX;
+        } else if (stdAnchor) {
+            staAnchor = [...stdAnchor];
+            staAnchor[4] = stdAnchor[4] + 35;
         }
-    };
+
+        const ldAnchor = findAnchor(textItems, 'LD');
+        const flAltAnchor = findAnchor(textItems, 'FlAlt');
+        let maAnchor = null;
+
+        if (ldAnchor && flAltAnchor) {
+            const maX = (ldAnchor[4] + flAltAnchor[4]) / 2;
+            maAnchor = [...ldAnchor];
+            maAnchor[4] = maX;
+        } else if (ldAnchor) {
+            maAnchor = [...ldAnchor];
+            maAnchor[4] = ldAnchor[4] + 35;
+        }
+
+        // Top Headers
+        [
+            { anchor: findAnchor(textItems, 'Date'), shiftX: -10, keys: ['j-date'] },
+            { anchor: findAnchor(textItems, 'flight'), shiftX: -8, keys: ['j-flt'] },
+            { anchor: findAnchor(textItems, 'Ac.Reg'), shiftX: -5, keys: ['j-reg'] },
+            { anchor: findAnchor(textItems, 'Dep'), shiftX: -5, keys: ['j-dep'] },
+            { anchor: findAnchor(textItems, 'Arr'), shiftX: -5, keys: ['j-arr'] },
+            { anchor: stdAnchor, shiftX: -5, keys: ['j-std'] },
+            { anchor: staAnchor, shiftX: -5, keys: ['j-sta'] }
+        ].forEach(h => drawLegData(h.anchor, h.shiftX, h.keys));
+
+        // Main & Fuel Tables
+        const mainRefY = (atdAnchor || findAnchor(textItems, 'TKOF') || [0,0,0,0,0, 680 + headerDrop])[5] - headerDrop;
+        const fuelRefY = (findAnchor(textItems, 'Init') || findAnchor(textItems, 'UplfW') || [0,0,0,0,0, 480 + headerDrop])[5] - headerDrop;
+
+        const logColumnDefs = [
+            { search: 'ATD', keys: ['j-atd'], shiftX: -5, category: 'main' },
+            { search: 'ATA', keys: ['j-in'], shiftX: -5, category: 'main' },
+            { search: 'Off-Block', keys: ['j-out'], shiftX: -5, category: 'main' },
+            { search: 'TKOF', keys: ['j-off'], shiftX: -5, category: 'main' },
+            { search: 'TDWN', keys: ['j-on'], shiftX: -5, category: 'main' },
+            { search: 'Blk', keys: ['j-block'], shiftX: -5, category: 'main' },
+            { search: 'Flt', keys: ['j-flight'], shiftX: -5, category: 'main' },
+            { search: 'NtBLK', keys: ['j-night'], shiftX: -5, category: 'main' },
+            { search: 'TO', keys: ['j-to'], shiftX: -5, category: 'main' },
+            { search: 'LD', keys: ['j-ldg'], shiftX: -5, category: 'main' },
+            { anchor: maAnchor, search: 'MA', keys: ['j-ldg-type'], shiftX: -5, category: 'main' },
+            { search: 'FlAlt', keys: ['j-flt-alt'], shiftX: -5, category: 'main' },
+            { search: 'DETAIL', keys: ['j-ldg-detail'], shiftX: -5, category: 'main' },
+            { search: 'Init', keys: ['j-init'], shiftX: -5, category: 'fuel' },
+            { search: 'UplfW', keys: ['j-uplift-w'], shiftX: -5, category: 'fuel' },
+            { search: 'UplfV', keys: ['j-uplift-vol'], shiftX: -5, category: 'fuel' },
+            { search: 'Calc Ramp', keys: ['j-calc-ramp'], shiftX: -2, category: 'fuel' },
+            { search: 'Act Ramp', keys: ['j-act-ramp'], shiftX: -2, category: 'fuel' },
+            { search: 'Stdn', keys: ['j-shut'], shiftX: -5, category: 'fuel' },
+            { search: 'Burn', keys: ['j-burn'], shiftX: -5, category: 'fuel' },
+            { search: 'Fuel Disc', keys: ['j-disc'], shiftX: -2, category: 'fuel' },
+            { search: 'Slip 1', keys: ['j-slip'], shiftX: -5, category: 'fuel' },
+            { search: 'Slip 2', keys: ['j-slip-2'], shiftX: -5, category: 'fuel' },
+            { search: 'ADL', keys: ['j-adl'], shiftX: -5, category: 'fuel' },
+            { search: 'CHL', keys: ['j-chl'], shiftX: -5, category: 'fuel' },
+            { search: 'INF', keys: ['j-inf'], shiftX: -5, category: 'fuel' },
+            { search: 'Cargo', keys: ['j-cargo'], shiftX: -5, category: 'fuel' },
+            { search: 'Mail', keys: ['j-mail'], shiftX: -5, category: 'fuel' },
+            { search: 'BAG', keys: ['j-bag'], shiftX: -5, category: 'fuel' },
+            { search: 'ZFW', keys: ['j-zfw'], shiftX: -5, category: 'fuel' }
+        ];
+
+        logColumnDefs.forEach(col => {
+            const colAnchor = col.anchor || findAnchor(textItems, col.search);
+            drawLegData(colAnchor, col.shiftX, col.keys, col.category === 'fuel' ? fuelRefY : mainRefY);
+        });
+
+        // 6. DRAW SIGNATURE
+        const sigAnchor = findAnchor(textItems, "Captain's Signature");
+        if (sigAnchor && pads?.main?.pad && !pads.main.pad.isEmpty()) {
+            try {
+                const sigImage = await pdfDoc.embedPng(pads.main.pad.toDataURL());
+                page.drawImage(sigImage, { x: sigAnchor[4] + 120, y: sigAnchor[5] - 15, width: 200, height: 50 });
+            } catch (e) { console.warn("Signature skipped"); }
+        }
+
+        // 7. DRAW CREW ROSTER (STRICT ORDER: CP -> FO -> IS -> PU -> OTHERS)
+        const crewCols = {};
+        ['DUTY', 'Duty time', 'Night duty', 'Alwd. time', 'LEGS'].forEach(k => {
+            const a = findAnchor(textItems, k);
+            if (a) crewCols[k] = a[4];
+        });
+
+        let crewBaselineY = (findAnchor(textItems, 'DUTY') || findAnchor(textItems, 'OP') || [0,0,0,0,0, 333 + headerDrop])[5] - headerDrop;
+        const sectorsString = 'x'.repeat(dailyLegs.filter(l => l['j-flt'] || l['j-dep']).length);
+
+        const getFDP = (startMins) => {
+            const onBlocksMins = dailyLegs[dailyLegs.length-1] ? (typeof parseTimeString === 'function' ? parseTimeString(dailyLegs[dailyLegs.length-1]['j-in']) : 0) : null;
+            if (onBlocksMins == null) return "";
+            let diff = onBlocksMins - startMins;
+            if (diff < 0) diff += 1440;
+            return typeof minsToTime === 'function' ? minsToTime(diff) : "";
+        };
+
+        const fcStartMins = typeof parseTimeString === 'function' ? parseTimeString(el('j-duty-start')?.value) : 0;
+        const ccStartMins = typeof parseTimeString === 'function' ? parseTimeString(el('j-cc-duty-start')?.value) : 0;
+
+        const flightDeckPositions = ['CP', 'FO', 'P1', 'P2', 'SO', 'CAPT', 'PIC', 'SIC'];
+
+        // ── EXPLICIT RANK MAPPING ──
+        const positionRank = {
+            'CP': 1, 'CAPT': 1, 'PIC': 1, 'P1': 1,
+            'FO': 2, 'SIC': 2, 'P2': 2,
+            'SO': 3,
+            'IS': 4, 'IFS': 4, 'CS': 4,
+            'PU': 5, 'PURSER': 5
+        };
+
+        const getCrewRank = (posStr) => {
+            const p = String(posStr || '').trim().toUpperCase();
+            return positionRank[p] ?? 99; // Standard Cabin Crew / FA = 99
+        };
+
+        const sortedCrew = [...activeCrewList].sort((a, b) => getCrewRank(a.Position) - getCrewRank(b.Position));
+
+        const extractEmpId = m => m.EmployeeID || m.EmployeeId || m.StaffNo || m.StaffNumber || m.Code || m.Id || '';
+
+        sortedCrew.forEach((member, i) => {
+            const y = crewBaselineY - (i * (JOURNEY_CONFIG?.rowGap || 17));
+            const posUpper = String(member.Position || '').trim().toUpperCase();
+            const isFC = flightDeckPositions.includes(posUpper);
+            const myStart = isFC ? fcStartMins : ccStartMins;
+
+            if (crewCols['DUTY']) {
+                const opX = crewCols['DUTY'];
+                const staffNo = String(extractEmpId(member)).toUpperCase();
+
+                page.drawText(staffNo, { x: opX - 175, y, size: nameFontSize, font });
+                page.drawText(posUpper, { x: opX - 140, y, size: nameFontSize, font });
+                page.drawText(`${member.FirstName || ''} ${member.LastName || ''}`.trim().toUpperCase(), { x: opX - 125, y, size: nameFontSize, font });
+                page.drawText("OP", { x: opX, y, size: nameFontSize, font });
+            }
+            
+            // ONLY print Duty Times, FDP Limits & Sectors if "Hide Crew Duty Data" is unchecked
+            if (!shouldHideDutyTimes) {
+                if (crewCols['Duty time']) page.drawText(getFDP(myStart), { x: crewCols['Duty time'], y, size: nameFontSize, font });
+                if (crewCols['Night duty']) page.drawText(typeof getNightDutyForCrew === 'function' ? getNightDutyForCrew(myStart) : '', { x: crewCols['Night duty'], y, size: nameFontSize, font });
+                if (crewCols['Alwd. time']) page.drawText(isFC ? (el('j-max-fdp')?.value || '') : (el('j-cc-max-fdp-hidden')?.value || ''), { x: crewCols['Alwd. time'], y, size: nameFontSize, font });
+                if (crewCols['LEGS']) page.drawText(sectorsString, { x: crewCols['LEGS'], y, size: nameFontSize, font });
+            }
+        });
+
+        // 8. FINAL SAVE AND EXPORT
+        const outBytes = await pdfDoc.save();
+        const fltStr = (el('j-flt')?.value || "FLT").replace(/\s+/g, '');
+        const filename = `JOURNEY_LOG_${fltStr}.pdf`;
+
+        if (mode === 'email' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
+            await sharePdf(outBytes, filename, `Journey Log: ${fltStr}`, "Journey Log attached.");
+        } else {
+            if (typeof downloadBlob === 'function') downloadBlob(outBytes, filename);
+        }
+
+        const userChoice = await createModal({
+            title: 'Journey Log Generated',
+            message: '<div style="text-align:center;">Save this log and start a new day?<br>Click <strong>Save Log</strong> to store it permanently and clear leg data.<br>Click <strong>Keep Data</strong> to make changes and generate again.</div>',
+            confirmText: 'Save Log',
+            cancelText: 'Keep Data',
+            type: 'info',
+            icon: '📋',
+            centered: true
+        });
+
+        if (userChoice) {
+            const blob = new Blob([outBytes], { type: 'application/pdf' });
+            if (typeof saveJourneyLog === 'function') await saveJourneyLog(blob, { flight: fltStr, date: el('j-date')?.value || new Date().toISOString().slice(0,10), legCount: dailyLegs.length });
+            if (typeof showToast !== 'undefined') showToast('Journey log saved', 'success');
+            if (typeof performDataReset === 'function') await performDataReset(false, false);
+        }
+
+    } catch (e) {
+        console.error("Log Gen Error:", e);
+        if (typeof logSecurityEvent === 'function') await logSecurityEvent('JOURNEY_LOG_ERROR', { error: e.message, mode });
+        alert("Error generating Log: " + e.message);
+    }
+};
 
 // ==========================================
 // 11. Download Managment
