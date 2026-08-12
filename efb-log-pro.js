@@ -4729,7 +4729,7 @@ const RELEASE_NOTES = {
         return Array.from(uniqueMap.values());
     }
 
-    window.downloadJourneyLog = async function(mode = 'download') {
+window.downloadJourneyLog = async function(mode = 'download') {
     if (!dailyLegs || dailyLegs.length === 0) return showToast("No legs to print.", "error");
 
     try {
@@ -4746,7 +4746,7 @@ const RELEASE_NOTES = {
         }
 
         // 1. EXTRACT UNIQUE CREW MEMBERS ACROSS ALL SECTORS
-        let activeCrewList = getUniqueDayCrew(dailyLegs);
+        let activeCrewList = typeof getUniqueDayCrew === 'function' ? getUniqueDayCrew(dailyLegs) : [];
 
         // 2. SETUP PDF PARSER & CANVAS
         const loadingTask = pdfjsLib.getDocument({ data: journeyLogTemplateBytes });
@@ -4770,35 +4770,66 @@ const RELEASE_NOTES = {
         const settings = JSON.parse(localStorage.getItem('efb_settings') || '{}');
         const shouldHideDutyTimes = settings.hideAllDuty === true;
         
-        // 3. ONLINE FALLBACK FETCH (IF CREW IS COMPLETELY EMPTY)
-        if (activeCrewList.length === 0) {
+        // 3. ONLINE FALLBACK FETCH (FETCH ALL LEGS ACROSS THE JOURNEY)
+        if (activeCrewList.length < 2) {
             try {
                 const token = typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken() : null;
                 if (token) {
-                    let extId = window.currentExternalFlightId;
-                    if (!extId && dailyLegs[0]) {
-                        const fltRaw = el('j-flt')?.value || '';
-                        const dateRaw = el('j-date')?.value || '';
-                        const depRaw = dailyLegs[0]['j-dep'] || '';
-                        if (fltRaw && dateRaw && depRaw && typeof fetchFlightIdFromRoster === 'function') {
-                            extId = await fetchFlightIdFromRoster(dateRaw, fltRaw, depRaw);
-                            window.currentExternalFlightId = extId;
+                    // Collect Flight IDs across ALL legs in dailyLegs
+                    const flightIdsToFetch = [];
+                    dailyLegs.forEach(leg => {
+                        const id = leg.externalFlightId || leg.flightId || leg.skyplanFlightId || leg.ID || leg.id;
+                        if (id && !flightIdsToFetch.includes(id)) {
+                            flightIdsToFetch.push(id);
                         }
+                    });
+
+                    if (flightIdsToFetch.length === 0 && window.currentExternalFlightId) {
+                        flightIdsToFetch.push(window.currentExternalFlightId);
                     }
-                    
-                    if (extId) {
+
+                    if (flightIdsToFetch.length > 0) {
                         const resp = await fetch('https://kcskyplanapi.airastana.com/api/v1/flights-crew-members', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                            body: JSON.stringify({ FlightIDs: [extId] })
+                            body: JSON.stringify({ FlightIDs: flightIdsToFetch })
                         });
+
                         if (resp.ok) {
                             const data = await resp.json();
-                            const members = data.FlightsCrewMembers?.[0]?.CrewMembers || [];
-                            const flightDeck = members.filter(m => ['CP', 'FO', 'P1', 'P2', 'SO'].includes(m.Position));
-                            const cabinCrew = members.filter(m => !['CP', 'FO', 'P1', 'P2', 'SO'].includes(m.Position));
-                            window.crewData = [...flightDeck, ...cabinCrew];
-                            activeCrewList = getUniqueDayCrew(dailyLegs);
+                            const allFetchedMembers = [];
+
+                            // Iterate through ALL flights returned by API (not just [0])
+                            (data.FlightsCrewMembers || []).forEach(fItem => {
+                                if (Array.isArray(fItem.CrewMembers)) {
+                                    allFetchedMembers.push(...fItem.CrewMembers);
+                                }
+                            });
+
+                            if (allFetchedMembers.length > 0) {
+                                window.crewData = allFetchedMembers;
+                                activeCrewList = typeof getUniqueDayCrew === 'function' ? getUniqueDayCrew(dailyLegs) : [];
+
+                                // Deduplicate fallback if legs lacked crewData objects
+                                if (activeCrewList.length === 0) {
+                                    const uniqueMap = new Map();
+                                    allFetchedMembers.forEach(m => {
+                                        const fn = (m.FirstName || '').trim().toUpperCase();
+                                        const ln = (m.LastName || '').trim().toUpperCase();
+                                        const pos = (m.Position || '').trim().toUpperCase();
+                                        const key = `${fn}_${ln}_${pos}`;
+                                        if (!uniqueMap.has(key)) {
+                                            uniqueMap.set(key, {
+                                                EmployeeID: m.EmployeeID || m.EmployeeId || m.StaffNo || m.Code || '',
+                                                FirstName: (m.FirstName || '').trim(),
+                                                LastName: (m.LastName || '').trim(),
+                                                Position: pos
+                                            });
+                                        }
+                                    });
+                                    activeCrewList = Array.from(uniqueMap.values());
+                                }
+                            }
                         }
                     }
                 }
@@ -5009,7 +5040,7 @@ const RELEASE_NOTES = {
             } catch (e) { console.warn("Signature skipped"); }
         }
 
-        // 7. DRAW CREW ROSTER (STRICT ORDER: CP -> FO -> IS -> PU -> OTHERS)
+        // 7. DRAW CREW ROSTER (SEQUENCE ENFORCED: CP -> FO -> IS -> PU -> OTHERS)
         const crewCols = {};
         ['DUTY', 'Duty time', 'Night duty', 'Alwd. time', 'LEGS'].forEach(k => {
             const a = findAnchor(textItems, k);
@@ -5032,18 +5063,18 @@ const RELEASE_NOTES = {
 
         const flightDeckPositions = ['CP', 'FO', 'P1', 'P2', 'SO', 'CAPT', 'PIC', 'SIC'];
 
-        // ── EXPLICIT RANK MAPPING ──
+        // ── RANK ORDER MAPPING (CP=1, FO=2, IS/FY=4, PU=5, OTHERS=99) ──
         const positionRank = {
             'CP': 1, 'CAPT': 1, 'PIC': 1, 'P1': 1,
             'FO': 2, 'SIC': 2, 'P2': 2,
             'SO': 3,
-            'IS': 4, 'IFS': 4, 'CS': 4,
+            'IS': 4, 'FY': 4, 'IFS': 4, 'CS': 4,
             'PU': 5, 'PURSER': 5
         };
 
         const getCrewRank = (posStr) => {
             const p = String(posStr || '').trim().toUpperCase();
-            return positionRank[p] ?? 99; // Standard Cabin Crew / FA = 99
+            return positionRank[p] ?? 99;
         };
 
         const sortedCrew = [...activeCrewList].sort((a, b) => getCrewRank(a.Position) - getCrewRank(b.Position));
@@ -5052,7 +5083,13 @@ const RELEASE_NOTES = {
 
         sortedCrew.forEach((member, i) => {
             const y = crewBaselineY - (i * (JOURNEY_CONFIG?.rowGap || 17));
-            const posUpper = String(member.Position || '').trim().toUpperCase();
+            let posUpper = String(member.Position || '').trim().toUpperCase();
+            
+            // Map FlyArystan/Skyplan 'FY' code to 'IS' for standard printing
+            if (['FY', 'IFS', 'CS'].includes(posUpper)) {
+                posUpper = 'IS';
+            }
+
             const isFC = flightDeckPositions.includes(posUpper);
             const myStart = isFC ? fcStartMins : ccStartMins;
 
