@@ -3,9 +3,9 @@
 // 1. CONFIGURATION
 // ==========================================
 
-    const APP_VERSION = "2.2.4";
+    const APP_VERSION = "2.2.5";
 const RELEASE_NOTES = {
-        "2.2.4": {
+        "2.2.5": {
             title: "Release Notes",
             notes: [
                 "🔑 Improved Skyplan token prompt with auto-quote cleaning & smooth background refresh",
@@ -26,7 +26,7 @@ const RELEASE_NOTES = {
     const LOCKOUT_TIME = 15 * 60 * 1000; // 15 minutes
     const AUDIT_LOG_KEY = 'efb_audit_log';
     const MAX_LOG_ENTRIES = 1000;
-    const EXPECTED_SW_HASH = '09a25c7995b9a991d6d7ee61b12362cf2185ef7979e2ff09a8a60bf91d7d0f87';
+    const EXPECTED_SW_HASH = 'e28bdd7d8994744a329b95973b648beb68a4fe9d8d315790ff57c8ad45ce8f3e';
     const SW_HASH_STORAGE_KEY = 'efb_sw_hash_cache';
     const PERSISTENT_INPUT_IDS = [
         'front-atis', 'front-atc', 'front-altm1', 'front-stby', 'front-altm2',
@@ -3870,35 +3870,6 @@ const RELEASE_NOTES = {
         tb.innerHTML = sorted.map(i => `<tr><td>${sanitizeHTML(i.name)}</td><td>${sanitizeHTML(i.time)}</td><td>${sanitizeHTML(i.fuel)}</td><td>${sanitizeHTML(i.remarks)}</td></tr>`).join('');
     }
 
-    async function renderJourneyLogTable() {
-        const tbody = document.getElementById('journey-log-tbody');
-        if (!tbody) return;
-        
-        try {
-            const logs = await getAllJourneyLogs();
-            if (!logs || logs.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:20px; color:var(--dim);">No finalized journey logs.</td></tr>';
-                return;
-            }
-            
-            tbody.innerHTML = logs.map(log => `
-                <tr>
-                    <td><strong>${sanitizeHTML(log.flight || '—')}</strong></td>
-                    <td>${sanitizeHTML(log.date || '—')}</td>
-                    <td>${log.legCount || '—'}</td>
-                    <td>${log.finalizedAt ? new Date(log.finalizedAt).toLocaleString(undefined, {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '—'}</td>
-                    <td style="white-space: nowrap;">
-                        <button class="btn-icon download" onclick="downloadSavedJourneyLog(${log.id})" title="Download Log">⬇️</button>
-                        <button class="btn-icon delete" onclick="deleteJourneyLog(${log.id})" title="Delete Log">🗑️</button>
-                    </td>
-                </tr>
-            `).join('');
-        } catch (error) {
-            console.error("Failed to render journey logs:", error);
-            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--error);">Error loading logs.</td></tr>';
-        }
-    }
-
     function renderNotamsWXTable(alerts) {
         const container = document.getElementById('notam-results');
         if (!container) return;
@@ -4388,8 +4359,37 @@ const RELEASE_NOTES = {
     }
 
 // ==========================================
-// 9. Journey Log
+// 9. JOURNEY LOG TAB
 // ==========================================
+
+    async function renderJourneyLogTable() {
+        const tbody = document.getElementById('journey-log-tbody');
+        if (!tbody) return;
+        
+        try {
+            const logs = await getAllJourneyLogs();
+            if (!logs || logs.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:20px; color:var(--dim);">No finalized journey logs.</td></tr>';
+                return;
+            }
+            
+            tbody.innerHTML = logs.map(log => `
+                <tr>
+                    <td><strong>${sanitizeHTML(log.flight || '—')}</strong></td>
+                    <td>${sanitizeHTML(log.date || '—')}</td>
+                    <td>${log.legCount || '—'}</td>
+                    <td>${log.finalizedAt ? new Date(log.finalizedAt).toLocaleString(undefined, {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '—'}</td>
+                    <td style="white-space: nowrap;">
+                        <button class="btn-icon download" onclick="downloadSavedJourneyLog(${log.id})" title="Download Log">⬇️</button>
+                        <button class="btn-icon delete" onclick="deleteJourneyLog(${log.id})" title="Delete Log">🗑️</button>
+                    </td>
+                </tr>
+            `).join('');
+        } catch (error) {
+            console.error("Failed to render journey logs:", error);
+            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--error);">Error loading logs.</td></tr>';
+        }
+    }
 
     function updateFloatingButtonVisibility() {
         const floatingBtn = el('floating-upload-btn');
@@ -4468,43 +4468,71 @@ const RELEASE_NOTES = {
     }
 
     window.addLeg = function() {
-        const dest = el('j-dest')?.value;
-        const dep = el('j-dep')?.value;
-        if (!dest || !dep) return showToast("No legs to insert", "error");
-        if (dailyLegs.length >= 4) return showToast("Max 4 legs allowed.", "error");
+        const safeEl = id => typeof el === 'function' ? el(id) : document.getElementById(id);
+        const safeToast = (msg, type) => {
+            if (typeof showToast === 'function') showToast(msg, type);
+            else if (type === 'error') alert(msg);
+        };
+        const parseTime = str => {
+            if (typeof parseTimeString === 'function') return parseTimeString(str);
+            if (typeof parseTimeStr === 'function') return parseTimeStr(str);
+            if (!str || !str.includes(':')) return 0;
+            const [h, m] = str.split(':').map(Number);
+            return (isNaN(h) || isNaN(m)) ? 0 : (h * 60 + m);
+        };
+        const doSafeSet = (id, val) => {
+            if (typeof safeSet === 'function') {
+                safeSet(id, val);
+            } else {
+                const elem = safeEl(id);
+                if (elem) elem.value = val ?? '';
+            }
+        };
 
-        const form = el('leg-input-form');
+        if (typeof dailyLegs === 'undefined' || !Array.isArray(dailyLegs)) {
+            window.dailyLegs = [];
+        }
+
+        const dest = (safeEl('j-dest')?.value || '').trim();
+        const dep = (safeEl('j-dep')?.value || '').trim();
+        if (!dest || !dep) return safeToast("No legs to insert", "error");
+
+        const maxAllowedLegs = parseInt(safeEl('j-template-rows')?.value || (typeof JOURNEY_CONFIG !== 'undefined' ? JOURNEY_CONFIG.maxLegs : null) || "4", 10);
+        if (dailyLegs.length >= maxAllowedLegs) return safeToast(`Max ${maxAllowedLegs} legs allowed.`, "error");
+
+        const form = safeEl('leg-input-form');
         if (form) form.style.setProperty("display", "none", "important");
 
-        // Duty calculation for first leg
+        // 1. Duty calculation for the first leg
         if (dailyLegs.length === 0) {
-            const currentFC = el('j-duty-start')?.value;
-            const currentCC = el('j-cc-duty-start')?.value;
+            const currentFC = safeEl('j-duty-start')?.value;
+            const currentCC = safeEl('j-cc-duty-start')?.value;
 
-            if (!currentFC || currentFC === "00:00" || !currentCC || currentCC === "00:00") {
-                const dutyValues = calculateDutyValues(el('j-std')?.value || "", el('j-flt')?.value || "", dep, dest);
+            if ((!currentFC || currentFC === "00:00" || !currentCC || currentCC === "00:00") && typeof calculateDutyValues === 'function') {
+                const dutyValues = calculateDutyValues(safeEl('j-std')?.value || "", safeEl('j-flt')?.value || "", dep, dest) || {};
                 
-                if (!currentFC || currentFC === "00:00") safeSet('j-duty-start', dutyValues.fc);
-                if (!currentCC || currentCC === "00:00") safeSet('j-cc-duty-start', dutyValues.cc);
-                if (!el('j-max-fdp')?.value || el('j-max-fdp')?.value === "00:00") safeSet('j-max-fdp', dutyValues.max);
+                if (!currentFC || currentFC === "00:00") doSafeSet('j-duty-start', dutyValues.fc || "00:00");
+                if (!currentCC || currentCC === "00:00") doSafeSet('j-cc-duty-start', dutyValues.cc || "00:00");
+                if (!safeEl('j-max-fdp')?.value || safeEl('j-max-fdp')?.value === "00:00") doSafeSet('j-max-fdp', dutyValues.max || "00:00");
                 
-                setCCMaxFDP(dutyValues.ccMax);
+                if (typeof setCCMaxFDP === 'function') setCCMaxFDP(dutyValues.ccMax);
             }
-            dutyStartTime = parseTimeStr(el('j-duty-start')?.value);
+            
+            window.dutyStartTime = parseTime(safeEl('j-duty-start')?.value);
         }
 
-        // Night Block calculation
-        const offBlock = el('j-off')?.value;
-        const onBlock = el('j-in')?.value;
-        if (offBlock && onBlock) {
-            const nightBlockTime = calculateNightDuty(parseTimeStr(offBlock), parseTimeStr(onBlock));
-            safeSet('j-night-calc', nightBlockTime);
-            if (!el('j-night')?.value) safeSet('j-night', nightBlockTime);
+        // 2. Night Block calculation (Off-Block 'j-out' to On-Block 'j-in')
+        const offBlock = safeEl('j-out')?.value;
+        const onBlock = safeEl('j-in')?.value;
+        if (offBlock && onBlock && typeof calculateNightDuty === 'function') {
+            const nightBlockTime = calculateNightDuty(parseTime(offBlock), parseTime(onBlock));
+            doSafeSet('j-night-calc', nightBlockTime);
+            if (!safeEl('j-night')?.value) doSafeSet('j-night', nightBlockTime);
         } else {
-            safeSet('j-night-calc', '00:00');
+            doSafeSet('j-night-calc', '00:00');
         }
 
-        // Optimized data collection
+        // 3. Data collection
         const d = {};
         const keysToSave = [
             'j-date', 'j-std', 'j-sta', 'j-flt', 'j-reg', 'j-dep', 'j-dest', 'j-altn', 'j-out', 'j-off', 'j-on', 'j-in', 
@@ -4515,11 +4543,11 @@ const RELEASE_NOTES = {
         ];
 
         keysToSave.forEach(k => {
-            const e = el(k);
+            const e = safeEl(k);
             d[k] = e ? (e.tagName === 'INPUT' || e.tagName === 'SELECT' || e.tagName === 'TEXTAREA' ? e.value : (e.innerText || e.textContent)) : "";
         });
 
-        // Cross-map keys safely
+        // Cross-map keys safely without clobbering existing values
         d['view-date'] = d['view-date'] || d['j-date'];
         d['view-reg'] = d['view-reg'] || d['j-reg'];
         d['view-dep'] = d['view-dep'] || d['j-dep'];
@@ -4529,22 +4557,25 @@ const RELEASE_NOTES = {
 
         d['j-date'] = d['j-date'] || d['view-date'];
         d['j-arr'] = d['j-arr'] || d['view-arr'] || d['j-dest'];
-        d['j-atd'] = d['j-out']; 
-        d['j-sta'] = d['view-sta-text'] || d['j-sta']; 
+        d['j-atd'] = d['j-atd'] || d['j-off'] || d['j-out']; 
+        d['j-sta'] = d['j-sta'] || d['view-sta-text']; 
         d.nightTime = d['j-night'] || "00:00"; 
         
-        // ── SNAPSHOT CREW DATA FOR THIS LEG ──
-        d.crewData = Array.isArray(window.crewData) ? JSON.parse(JSON.stringify(window.crewData)) : [];
+        // Snapshot crew data for this specific sector
+        d.crewData = (typeof window !== 'undefined' && Array.isArray(window.crewData)) 
+            ? JSON.parse(JSON.stringify(window.crewData)) 
+            : [];
 
         dailyLegs.push(d);
         
         if (typeof recalcMaxFDP === 'function') requestAnimationFrame(recalcMaxFDP);
+        if (typeof renderJourneyList === 'function') renderJourneyList();
+        if (typeof clearJourneyInputs === 'function') clearJourneyInputs(d['j-shut']);
 
-        renderJourneyList();
-        clearJourneyInputs(d['j-shut']);
-        ['j-dep', 'j-dest'].forEach(id => safeSet(id, ''));
+        ['j-dep', 'j-dest'].forEach(id => doSafeSet(id, ''));
+
         if (typeof validateOFPInputs === 'function') validateOFPInputs();
-        saveState();
+        if (typeof saveState === 'function') saveState();
     };
 
     window.moveLeg = function(index, direction) {
@@ -4677,68 +4708,95 @@ const RELEASE_NOTES = {
 
     function getUniqueDayCrew(legs) {
         const uniqueMap = new Map();
-        const extractEmpId = m => m.EmployeeID || m.EmployeeId || m.StaffNo || m.StaffNumber || m.Code || m.Id || '';
 
+        const extractEmpId = m => String(
+            m.EmployeeID || m.EmployeeId || m.employeeId || 
+            m.StaffNo || m.StaffNumber || m.staffNo || 
+            m.Code || m.code || m.Id || m.id || ''
+        ).trim();
+
+        const extractPos = m => String(
+            m.Position || m.position || m.Rank || m.rank || m.Role || m.role || ''
+        ).trim().toUpperCase();
+
+        const extractName = m => {
+            const fn = String(m.FirstName || m.firstName || m.Firstname || '').trim();
+            const ln = String(m.LastName || m.lastName || m.Lastname || '').trim();
+            return { fn, ln, fullUpper: `${fn.toUpperCase()}_${ln.toUpperCase()}` };
+        };
+
+        const processMember = (member) => {
+            if (!member || typeof member !== 'object') return;
+
+            const empId = extractEmpId(member);
+            const { fn, ln, fullUpper } = extractName(member);
+            const pos = extractPos(member);
+
+            // Skip records with neither an ID nor a valid name
+            if (!empId && !fn && !ln) return;
+
+            // Primary key: EmployeeID (if available); Fallback: Full Name
+            const key = empId ? `ID_${empId.toUpperCase()}` : `NAME_${fullUpper}`;
+
+            if (!uniqueMap.has(key)) {
+                uniqueMap.set(key, {
+                    EmployeeID: empId,
+                    FirstName: fn,
+                    LastName: ln,
+                    Position: pos
+                });
+            } else {
+                const existing = uniqueMap.get(key);
+                
+                // Backfill missing Employee ID
+                if (!existing.EmployeeID && empId) {
+                    existing.EmployeeID = empId;
+                }
+                // Backfill missing names
+                if (!existing.FirstName && fn) existing.FirstName = fn;
+                if (!existing.LastName && ln) existing.LastName = ln;
+
+                // Upgrade position: An active operating role takes priority over DHC/DEADHEAD
+                if ((existing.Position === 'DHC' || existing.Position === 'DEADHEAD' || !existing.Position) && pos && pos !== 'DHC' && pos !== 'DEADHEAD') {
+                    existing.Position = pos;
+                }
+            }
+        };
+
+        // 1. Process leg snapshots
         if (Array.isArray(legs)) {
             legs.forEach(leg => {
-                const legCrew = Array.isArray(leg.crewData) ? leg.crewData : [];
-                legCrew.forEach(member => {
-                    if (!member || (!member.FirstName && !member.LastName)) return;
-                    
-                    const pos = (member.Position || '').trim().toUpperCase();
-                    const fn = (member.FirstName || '').trim().toUpperCase();
-                    const ln = (member.LastName || '').trim().toUpperCase();
-                    const key = `${fn}_${ln}_${pos}`;
-
-                    const empId = extractEmpId(member);
-
-                    if (!uniqueMap.has(key)) {
-                        uniqueMap.set(key, {
-                            EmployeeID: empId,
-                            FirstName: (member.FirstName || '').trim(),
-                            LastName: (member.LastName || '').trim(),
-                            Position: pos
-                        });
-                    } else if (!uniqueMap.get(key).EmployeeID && empId) {
-                        uniqueMap.get(key).EmployeeID = empId;
-                    }
-                });
+                const legCrew = Array.isArray(leg?.crewData) ? leg.crewData : (Array.isArray(leg?.crew) ? leg.crew : []);
+                legCrew.forEach(processMember);
             });
         }
 
-        // Fallback to global crewData array if leg snapshots were empty
-        if (uniqueMap.size === 0 && Array.isArray(window.crewData) && window.crewData.length > 0) {
-            window.crewData.forEach(member => {
-                if (!member || (!member.FirstName && !member.LastName)) return;
-                const pos = (member.Position || '').trim().toUpperCase();
-                const fn = (member.FirstName || '').trim().toUpperCase();
-                const ln = (member.LastName || '').trim().toUpperCase();
-                const key = `${fn}_${ln}_${pos}`;
-
-                if (!uniqueMap.has(key)) {
-                    uniqueMap.set(key, {
-                        EmployeeID: extractEmpId(member),
-                        FirstName: (member.FirstName || '').trim(),
-                        LastName: (member.LastName || '').trim(),
-                        Position: pos
-                    });
-                }
-            });
+        // 2. Fallback to global crewData if leg snapshots were empty
+        if (uniqueMap.size === 0 && typeof window !== 'undefined' && Array.isArray(window.crewData)) {
+            window.crewData.forEach(processMember);
         }
 
         return Array.from(uniqueMap.values());
     }
 
     window.downloadJourneyLog = async function(mode = 'download') {
-        if (!dailyLegs || dailyLegs.length === 0) return showToast("No legs to print.", "error");
+        const safeEl = id => typeof el === 'function' ? el(id) : document.getElementById(id);
+        const legs = (typeof dailyLegs !== 'undefined' && Array.isArray(dailyLegs)) ? dailyLegs : [];
+        
+        if (legs.length === 0) {
+            if (typeof showToast === 'function') showToast("No legs to print.", "error");
+            return;
+        }
 
         try {
             if (typeof logSecurityEvent === 'function') {
-                await logSecurityEvent('JOURNEY_LOG_GENERATE', { mode, legCount: dailyLegs.length });
+                await logSecurityEvent('JOURNEY_LOG_GENERATE', { mode, legCount: legs.length });
             }
 
-            if (!journeyLogTemplateBytes || journeyLogTemplateBytes.byteLength === 0) {
-                journeyLogTemplateBytes = await loadBuiltInTemplate();
+            if (typeof journeyLogTemplateBytes === 'undefined' || !journeyLogTemplateBytes || journeyLogTemplateBytes.byteLength === 0) {
+                if (typeof loadBuiltInTemplate === 'function') {
+                    journeyLogTemplateBytes = await loadBuiltInTemplate();
+                }
                 if (!journeyLogTemplateBytes) {
                     if (typeof isFinalizingJourneyLog !== 'undefined') isFinalizingJourneyLog = false;
                     return; 
@@ -4746,7 +4804,7 @@ const RELEASE_NOTES = {
             }
 
             // 1. EXTRACT UNIQUE CREW MEMBERS ACROSS ALL SECTORS
-            let activeCrewList = typeof getUniqueDayCrew === 'function' ? getUniqueDayCrew(dailyLegs) : [];
+            let activeCrewList = typeof getUniqueDayCrew === 'function' ? getUniqueDayCrew(legs) : [];
 
             // 2. SETUP PDF PARSER & CANVAS
             const loadingTask = pdfjsLib.getDocument({ data: journeyLogTemplateBytes });
@@ -4763,12 +4821,18 @@ const RELEASE_NOTES = {
             if (!isIpadMode) page.setRotation(PDFLib.degrees(0));
 
             const templateRows = parseInt(document.getElementById('j-template-rows')?.value || "4");
-            const rowGap = JOURNEY_CONFIG?.rowGap || 15; 
-            const nameFontSize = JOURNEY_CONFIG?.fontSize || 8; 
+            const journeyConfig = typeof JOURNEY_CONFIG !== 'undefined' ? JOURNEY_CONFIG : {};
+            const rowGap = journeyConfig?.rowGap || 15; 
+            const nameFontSize = journeyConfig?.fontSize || 8; 
 
             // Check if user set "Hide Crew Duty Data" in Settings
-            const settings = JSON.parse(localStorage.getItem('efb_settings') || '{}');
-            const shouldHideDutyTimes = settings.hideAllDuty === true;
+            let shouldHideDutyTimes = false;
+            try {
+                const settings = JSON.parse(localStorage.getItem('efb_settings') || '{}');
+                shouldHideDutyTimes = settings.hideAllDuty === true;
+            } catch (e) {
+                shouldHideDutyTimes = false;
+            }
             
             // 3. ONLINE FALLBACK FETCH (FETCH ALL LEGS ACROSS THE JOURNEY)
             if (activeCrewList.length < 2) {
@@ -4776,14 +4840,14 @@ const RELEASE_NOTES = {
                     const token = typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken() : null;
                     if (token) {
                         const flightIdsToFetch = [];
-                        dailyLegs.forEach(leg => {
+                        legs.forEach(leg => {
                             const id = leg.externalFlightId || leg.flightId || leg.skyplanFlightId || leg.ID || leg.id;
                             if (id && !flightIdsToFetch.includes(id)) {
                                 flightIdsToFetch.push(id);
                             }
                         });
 
-                        if (flightIdsToFetch.length === 0 && window.currentExternalFlightId) {
+                        if (flightIdsToFetch.length === 0 && typeof window.currentExternalFlightId !== 'undefined' && window.currentExternalFlightId) {
                             flightIdsToFetch.push(window.currentExternalFlightId);
                         }
 
@@ -4806,9 +4870,11 @@ const RELEASE_NOTES = {
 
                                 if (allFetchedMembers.length > 0) {
                                     window.crewData = allFetchedMembers;
-                                    activeCrewList = typeof getUniqueDayCrew === 'function' ? getUniqueDayCrew(dailyLegs) : [];
+                                    const refreshedCrew = typeof getUniqueDayCrew === 'function' ? getUniqueDayCrew(legs) : [];
 
-                                    if (activeCrewList.length === 0) {
+                                    if (refreshedCrew.length >= 2) {
+                                        activeCrewList = refreshedCrew;
+                                    } else {
                                         const uniqueMap = new Map();
                                         allFetchedMembers.forEach(m => {
                                             const fn = (m.FirstName || '').trim().toUpperCase();
@@ -4817,7 +4883,7 @@ const RELEASE_NOTES = {
                                             const key = `${fn}_${ln}_${pos}`;
                                             if (!uniqueMap.has(key)) {
                                                 uniqueMap.set(key, {
-                                                    EmployeeID: m.EmployeeID || m.EmployeeId || m.StaffNo || m.Code || '',
+                                                    EmployeeID: m.EmployeeID || m.EmployeeId || m.StaffNo || m.StaffNumber || m.Code || m.Id || '',
                                                     FirstName: (m.FirstName || '').trim(),
                                                     LastName: (m.LastName || '').trim(),
                                                     Position: pos
@@ -4836,7 +4902,7 @@ const RELEASE_NOTES = {
             }
 
             // 4. DRAW STATIC HEADERS
-            const headerAnchor = findAnchor(textItems, "AIR ASTANA/FLY ARYSTAN") || findAnchor(textItems, "AIR ASTANA");
+            const headerAnchor = findAnchor(textItems, "AIR ASTANA/FLY ARYSTAN");
             if (headerAnchor) {
                 const now = new Date();
                 const day = String(now.getDate()).padStart(2, '0');
@@ -4856,16 +4922,16 @@ const RELEASE_NOTES = {
             }
 
             // ── DRAW JOURNEY LOG NO. (MM-DD - [FLT] - 1) ──
-            const jlAnchor = findAnchor(textItems, "Journey Log No./Задание на полет") || findAnchor(textItems, "Journey Log No.");
+            const jlAnchor = findAnchor(textItems, "Journey Log No./Задание на полет");
             if (jlAnchor) {
-                const dateVal = (el('j-date')?.value || (dailyLegs[0] ? dailyLegs[0]['j-date'] : '') || '').trim();
+                const dateVal = (safeEl('j-date')?.value || (legs[0] ? legs[0]['j-date'] : '') || '').trim();
                 
-                let month = '08';
-                let day = '05';
+                const now = new Date();
+                let month = String(now.getMonth() + 1).padStart(2, '0');
+                let day = String(now.getDate()).padStart(2, '0');
 
                 if (dateVal) {
                     const parts = dateVal.split(/[-/.]/);
-                    
                     if (parts.length === 3) {
                         if (parts[0].length === 4) {
                             month = parts[1].padStart(2, '0');
@@ -4881,13 +4947,9 @@ const RELEASE_NOTES = {
                             day = String(d.getDate()).padStart(2, '0');
                         }
                     }
-                } else {
-                    const now = new Date();
-                    month = String(now.getMonth() + 1).padStart(2, '0');
-                    day = String(now.getDate()).padStart(2, '0');
                 }
 
-                const rawFlt = el('j-flt')?.value || el('view-flt')?.innerText || (dailyLegs[0] ? dailyLegs[0]['j-flt'] : '') || '';
+                const rawFlt = safeEl('j-flt')?.value || safeEl('view-flt')?.innerText || (legs[0] ? legs[0]['j-flt'] : '') || '';
                 const fltDigits = rawFlt.replace(/[^0-9]/g, '') || rawFlt.trim();
 
                 const journeyLogNoStr = `${month}-${day} - ${fltDigits} - 1`;
@@ -4903,16 +4965,20 @@ const RELEASE_NOTES = {
             const catAnchor = findAnchor(textItems, "L/T");
             if (catAnchor) page.drawText("75/125", { x: catAnchor[4] - 30, y: catAnchor[5], size: nameFontSize, font });
 
-            let captainNameStr = localStorage.getItem('efb_captain_name') || '';
+            // Captain name extraction
+            let captainNameStr = '';
+            const captObj = activeCrewList.find(m => ['CP', 'CAPT', 'PIC', 'P1'].includes(String(m.Position || '').toUpperCase()));
+            if (captObj) {
+                captainNameStr = `${captObj.FirstName || ''} ${captObj.LastName || ''}`.trim();
+            }
             if (!captainNameStr) {
-                const captObj = activeCrewList.find(m => ['CP', 'CAPT', 'PIC', 'P1'].includes(String(m.Position || '').toUpperCase()));
-                if (captObj) captainNameStr = `${captObj.FirstName} ${captObj.LastName}`.trim();
+                captainNameStr = localStorage.getItem('efb_captain_name') || '';
             }
 
             if (captainNameStr) {
                 const capAnchor = findAnchor(textItems, "Captain/KBC:");
                 if (capAnchor) {
-                    page.drawText(captainNameStr.toUpperCase(), { x: capAnchor[4] + 60, y: capAnchor[5], size: nameFontSize, font });
+                    page.drawText(captainNameStr.toUpperCase(), { x: capAnchor[4] + 70, y: capAnchor[5], size: nameFontSize, font });
                 }
             }
 
@@ -4923,7 +4989,7 @@ const RELEASE_NOTES = {
                 const colX = anchor[4] + shiftX;
                 const baseY = baselineY ?? (anchor[5] - headerDrop);
 
-                dailyLegs.forEach((leg, idx) => {
+                legs.forEach((leg, idx) => {
                     if (idx >= templateRows) return;
                     
                     let val = keys.map(k => leg[k]).find(v => v !== undefined && v !== null && v !== "");
@@ -5030,14 +5096,15 @@ const RELEASE_NOTES = {
 
             // 6. DRAW SIGNATURE
             const sigAnchor = findAnchor(textItems, "Captain's Signature");
-            if (sigAnchor && pads?.main?.pad && !pads.main.pad.isEmpty()) {
+            const padsObj = typeof pads !== 'undefined' ? pads : null;
+            if (sigAnchor && padsObj?.main?.pad && !padsObj.main.pad.isEmpty()) {
                 try {
-                    const sigImage = await pdfDoc.embedPng(pads.main.pad.toDataURL());
+                    const sigImage = await pdfDoc.embedPng(padsObj.main.pad.toDataURL());
                     page.drawImage(sigImage, { x: sigAnchor[4] + 120, y: sigAnchor[5] - 15, width: 200, height: 50 });
                 } catch (e) { console.warn("Signature skipped"); }
             }
 
-            // 7. DRAW CREW ROSTER (STRICT ORDER: CP -> FO -> IS -> PU -> OTHERS)
+            // 7. DRAW CREW ROSTER (STRICT ORDER: CP -> FO -> IS -> PU -> DHC -> OTHERS)
             const crewCols = {};
             ['DUTY', 'Duty time', 'Night duty', 'Alwd. time', 'LEGS'].forEach(k => {
                 const a = findAnchor(textItems, k);
@@ -5045,43 +5112,50 @@ const RELEASE_NOTES = {
             });
 
             let crewBaselineY = (findAnchor(textItems, 'DUTY') || findAnchor(textItems, 'OP') || [0,0,0,0,0, 333 + headerDrop])[5] - headerDrop;
-            const sectorsString = 'x'.repeat(dailyLegs.filter(l => l['j-flt'] || l['j-dep']).length);
+            const sectorsString = 'x'.repeat(legs.filter(l => l['j-flt'] || l['j-dep']).length);
 
             const getFDP = (startMins) => {
-                const onBlocksMins = dailyLegs[dailyLegs.length-1] ? (typeof parseTimeString === 'function' ? parseTimeString(dailyLegs[dailyLegs.length-1]['j-in']) : 0) : null;
-                if (onBlocksMins == null) return "";
+                const lastLeg = legs[legs.length - 1];
+                const inTimeStr = lastLeg ? lastLeg['j-in'] : null;
+                if (!inTimeStr || String(inTimeStr).trim() === '') return "";
+                
+                const onBlocksMins = typeof parseTimeString === 'function' ? parseTimeString(inTimeStr) : null;
+                if (onBlocksMins == null || isNaN(onBlocksMins)) return "";
+                
                 let diff = onBlocksMins - startMins;
                 if (diff < 0) diff += 1440;
                 return typeof minsToTime === 'function' ? minsToTime(diff) : "";
             };
 
-            const fcStartMins = typeof parseTimeString === 'function' ? parseTimeString(el('j-duty-start')?.value) : 0;
-            const ccStartMins = typeof parseTimeString === 'function' ? parseTimeString(el('j-cc-duty-start')?.value) : 0;
+            const fcStartMins = typeof parseTimeString === 'function' ? parseTimeString(safeEl('j-duty-start')?.value) : 0;
+            const ccStartMins = typeof parseTimeString === 'function' ? parseTimeString(safeEl('j-cc-duty-start')?.value) : 0;
 
             const flightDeckPositions = ['CP', 'FO', 'P1', 'P2', 'SO', 'CAPT', 'PIC', 'SIC'];
 
-            // ── RANK ORDER MAPPING ──
-            // CP=1, FO=2, SO=3, IS/IFS=4, PU/CS/PURSER=5, FY/FA/CA/CC=99 (Others)
             const positionRank = {
                 'CP': 1, 'CAPT': 1, 'PIC': 1, 'P1': 1,
                 'FO': 2, 'SIC': 2, 'P2': 2,
                 'SO': 3,
                 'IS': 4, 'IFS': 4,
-                'PU': 5, 'PURSER': 5, 'CS': 5
+                'PU': 5, 'PURSER': 5, 'CS': 5,
+                'DHC': 6, 'DEADHEAD': 6
             };
 
             const getCrewRank = (posStr) => {
                 const p = String(posStr || '').trim().toUpperCase();
-                return positionRank[p] ?? 99; // 99 for regular FY / FA / CA / CC
+                return positionRank[p] ?? 99;
             };
 
             const sortedCrew = [...activeCrewList].sort((a, b) => getCrewRank(a.Position) - getCrewRank(b.Position));
-
             const extractEmpId = m => m.EmployeeID || m.EmployeeId || m.StaffNo || m.StaffNumber || m.Code || m.Id || '';
 
             sortedCrew.forEach((member, i) => {
-                const y = crewBaselineY - (i * (JOURNEY_CONFIG?.rowGap || 17));
+                const crewCount = sortedCrew.length;
+                const dynamicRowGap = crewCount > 8 ? 14 : (journeyConfig?.rowGap || 17);
+                const y = crewBaselineY - (i * dynamicRowGap);
+                
                 let posUpper = String(member.Position || '').trim().toUpperCase();
+                const isDHC = posUpper === 'DHC' || posUpper === 'DEADHEAD';
                 
                 // Display mappings
                 if (posUpper === 'IFS') posUpper = 'IS';
@@ -5097,50 +5171,71 @@ const RELEASE_NOTES = {
                     page.drawText(staffNo, { x: opX - 175, y, size: nameFontSize, font });
                     page.drawText(posUpper, { x: opX - 140, y, size: nameFontSize, font });
                     page.drawText(`${member.FirstName || ''} ${member.LastName || ''}`.trim().toUpperCase(), { x: opX - 125, y, size: nameFontSize, font });
-                    page.drawText("OP", { x: opX, y, size: nameFontSize, font });
+                    
+                    // DHC does NOT get marked as OP
+                    if (!isDHC) {
+                        page.drawText("OP", { x: opX, y, size: nameFontSize, font });
+                    }
                 }
                 
-                // ONLY print Duty Times, FDP Limits & Sectors if "Hide Crew Duty Data" is unchecked
-                if (!shouldHideDutyTimes) {
+                // DHC does NOT log Duty Times, Night Duty, FDP Limits or Sectors
+                if (!shouldHideDutyTimes && !isDHC) {
                     if (crewCols['Duty time']) page.drawText(getFDP(myStart), { x: crewCols['Duty time'], y, size: nameFontSize, font });
                     if (crewCols['Night duty']) page.drawText(typeof getNightDutyForCrew === 'function' ? getNightDutyForCrew(myStart) : '', { x: crewCols['Night duty'], y, size: nameFontSize, font });
-                    if (crewCols['Alwd. time']) page.drawText(isFC ? (el('j-max-fdp')?.value || '') : (el('j-cc-max-fdp-hidden')?.value || ''), { x: crewCols['Alwd. time'], y, size: nameFontSize, font });
+                    if (crewCols['Alwd. time']) page.drawText(isFC ? (safeEl('j-max-fdp')?.value || '') : (safeEl('j-cc-max-fdp-hidden')?.value || ''), { x: crewCols['Alwd. time'], y, size: nameFontSize, font });
                     if (crewCols['LEGS']) page.drawText(sectorsString, { x: crewCols['LEGS'], y, size: nameFontSize, font });
                 }
             });
 
             // 8. FINAL SAVE AND EXPORT
             const outBytes = await pdfDoc.save();
-            const fltStr = (el('j-flt')?.value || "FLT").replace(/\s+/g, '');
+            const fltStr = (safeEl('j-flt')?.value || "FLT").replace(/\s+/g, '');
             const filename = `JOURNEY_LOG_${fltStr}.pdf`;
 
             if (mode === 'email' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
-                await sharePdf(outBytes, filename, `Journey Log: ${fltStr}`, "Journey Log attached.");
+                if (typeof sharePdf === 'function') {
+                    await sharePdf(outBytes, filename, `Journey Log: ${fltStr}`, "Journey Log attached.");
+                } else if (typeof downloadBlob === 'function') {
+                    downloadBlob(outBytes, filename);
+                }
             } else {
                 if (typeof downloadBlob === 'function') downloadBlob(outBytes, filename);
             }
 
-            const userChoice = await createModal({
-                title: 'Journey Log Generated',
-                message: '<div style="text-align:center;">Save this log and start a new day?<br>Click <strong>Save Log</strong> to store it permanently and clear leg data.<br>Click <strong>Keep Data</strong> to make changes and generate again.</div>',
-                confirmText: 'Save Log',
-                cancelText: 'Keep Data',
-                type: 'info',
-                icon: '📋',
-                centered: true
-            });
+            if (typeof createModal === 'function') {
+                const userChoice = await createModal({
+                    title: 'Journey Log Generated',
+                    message: '<div style="text-align:center;">Save this log and start a new day?<br>Click <strong>Save Log</strong> to store it permanently and clear leg data.<br>Click <strong>Keep Data</strong> to make changes and generate again.</div>',
+                    confirmText: 'Save Log',
+                    cancelText: 'Keep Data',
+                    type: 'info',
+                    icon: '📋',
+                    centered: true
+                });
 
-            if (userChoice) {
-                const blob = new Blob([outBytes], { type: 'application/pdf' });
-                if (typeof saveJourneyLog === 'function') await saveJourneyLog(blob, { flight: fltStr, date: el('j-date')?.value || new Date().toISOString().slice(0,10), legCount: dailyLegs.length });
-                if (typeof showToast !== 'undefined') showToast('Journey log saved', 'success');
-                if (typeof performDataReset === 'function') await performDataReset(false, false);
+                if (userChoice) {
+                    const blob = new Blob([outBytes], { type: 'application/pdf' });
+                    if (typeof saveJourneyLog === 'function') {
+                        await saveJourneyLog(blob, { 
+                            flight: fltStr, 
+                            date: safeEl('j-date')?.value || new Date().toISOString().slice(0, 10), 
+                            legCount: legs.length 
+                        });
+                    }
+                    if (typeof showToast === 'function') showToast('Journey log saved', 'success');
+                    if (typeof performDataReset === 'function') await performDataReset(false, false);
+                }
             }
 
         } catch (e) {
             console.error("Log Gen Error:", e);
+            if (typeof isFinalizingJourneyLog !== 'undefined') isFinalizingJourneyLog = false;
             if (typeof logSecurityEvent === 'function') await logSecurityEvent('JOURNEY_LOG_ERROR', { error: e.message, mode });
-            alert("Error generating Log: " + e.message);
+            if (typeof showToast === 'function') {
+                showToast("Error generating Log: " + e.message, "error");
+            } else {
+                alert("Error generating Log: " + e.message);
+            }
         }
     };
 
@@ -5207,10 +5302,22 @@ const RELEASE_NOTES = {
     }
 
     window.showOFPFinalizeModal = function(pdfBytes, filename, flt, date) {
+        if (!pdfBytes) {
+            if (typeof showToast === 'function') showToast("No PDF data to finalize", "error");
+            return;
+        }
+
         window.lastGeneratedOFPPdfBytes = pdfBytes;
 
+        const safeToast = (msg, type = 'info') => {
+            if (typeof showToast === 'function') showToast(msg, type);
+            else if (type === 'error') alert(msg);
+        };
+
+        const toBlob = (data) => (data instanceof Blob) ? data : new Blob([data], { type: 'application/pdf' });
+
         const bodyHTML = `
-            <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 5px;">
+            <div id="ofp-finalize-actions" style="display: flex; flex-direction: column; gap: 10px; margin-top: 5px;">
                 <button id="btn-ofp-skyplan" style="padding: 14px; background: var(--accent, #007aff); border: none; color: white; border-radius: 12px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
                     ☁️ Upload to Cloud
                 </button>
@@ -5223,22 +5330,28 @@ const RELEASE_NOTES = {
             </div>
         `;
 
-        createModal({
-            title: 'OFP Submission',
-            message: `Select submission method for <strong>${flt}</strong> (${date}):`,
-            icon: '✈️',
-            cancelText: 'Modify',
-            bodyHTML: bodyHTML,
-            compact: true
-        });
+        if (typeof createModal === 'function') {
+            createModal({
+                title: 'OFP Submission',
+                message: `Select submission method for <strong>${flt || 'Flight'}</strong> (${date || ''}):`,
+                icon: '✈️',
+                cancelText: 'Modify',
+                bodyHTML: bodyHTML,
+                compact: true
+            });
+        }
 
         const confirmBtn = document.getElementById('modal-confirm');
         if (confirmBtn) confirmBtn.style.display = 'none';
 
-        const modalElement = document.body.lastElementChild;
         const closeModal = () => {
+            const actionContainer = document.getElementById('ofp-finalize-actions');
+            const modalElement = actionContainer ? actionContainer.closest('.modal-overlay, .modal, [role="dialog"]') : null;
             if (modalElement && modalElement.parentNode) {
                 modalElement.remove();
+            } else {
+                const genericModal = document.querySelector('.modal-overlay, .modal-backdrop');
+                if (genericModal) genericModal.remove();
             }
         };
 
@@ -5247,18 +5360,29 @@ const RELEASE_NOTES = {
             cancelBtn.onclick = () => closeModal();
         }
 
-        // Inline action executor & post-send reset handler
+        // Action executor: only prompts reset if the export action completes without throwing
         const executeActionAndReset = async (actionCallback) => {
-            closeModal();
+            let actionSucceeded = false;
             try {
                 await actionCallback();
+                actionSucceeded = true;
             } catch (err) {
                 console.error('[Action Error]', err);
-                alert(`Error: ${err?.message || err}`);
+                safeToast(`Action failed: ${err?.message || err}`, 'error');
+                // Re-enable action buttons on failure
+                const actionContainer = document.getElementById('ofp-finalize-actions');
+                if (actionContainer) {
+                    actionContainer.querySelectorAll('button').forEach(b => b.disabled = false);
+                }
+                return;
+            } finally {
+                if (actionSucceeded) closeModal();
             }
 
-            // Post-send reset prompt
+            // Post-send reset prompt only if action succeeded
             setTimeout(async () => {
+                if (typeof createModal !== 'function') return;
+
                 const userConfirmed = await createModal({
                     title: 'OFP Generated',
                     message: '<div style="text-align:center;">Click <strong>Close</strong> to wipe the active OFP.<br>Click <strong>Modify</strong> to keep editing.</div>',
@@ -5277,9 +5401,7 @@ const RELEASE_NOTES = {
                 try {
                     const activeId = localStorage.getItem('activeOFPId');
                     if (activeId && window.lastGeneratedOFPPdfBytes) {
-                        const loggedBlob = (window.lastGeneratedOFPPdfBytes instanceof Blob)
-                            ? window.lastGeneratedOFPPdfBytes
-                            : new Blob([window.lastGeneratedOFPPdfBytes], { type: 'application/pdf' });
+                        const loggedBlob = toBlob(window.lastGeneratedOFPPdfBytes);
 
                         if (typeof updateOFP === 'function') {
                             await updateOFP(activeId, { 
@@ -5289,25 +5411,27 @@ const RELEASE_NOTES = {
                                 finalizedAt: new Date().toISOString() 
                             });
                         }
-                        if (typeof showToast !== 'undefined') showToast("OFP finalized and logged", 'success');
+                        safeToast("OFP finalized and logged", 'success');
                     }
+
+                    if (typeof performDataReset === 'function') await performDataReset(true, false);
+                    if (typeof setOFPLoadedState === 'function') setOFPLoadedState(false);
+                    localStorage.removeItem('activeOFPId');
+                    
+                    setTimeout(() => {
+                        if (typeof updateEmptyStates === 'function') updateEmptyStates();
+                        if (document.querySelector('.tool-section.active')) {
+                            if (typeof runFlightLogCalculations === 'function') runFlightLogCalculations();
+                            if (typeof validateOFPInputs === 'function') validateOFPInputs();
+                        }
+                    }, 100);
+
                 } catch (error) {
                     console.error("Failed to save logged OFP:", error);
+                    safeToast("Error finalizing OFP data: " + error.message, 'error');
                 } finally {
                     window.lastGeneratedOFPPdfBytes = null;
                 }
-
-                if (typeof performDataReset === 'function') await performDataReset(true, false);
-                if (typeof setOFPLoadedState === 'function') setOFPLoadedState(false);
-                localStorage.removeItem('activeOFPId');
-                
-                setTimeout(() => {
-                    if (typeof updateEmptyStates === 'function') updateEmptyStates();
-                    if (document.querySelector('.tool-section.active')) {
-                        if (typeof runFlightLogCalculations === 'function') runFlightLogCalculations();
-                        if (typeof validateOFPInputs === 'function') validateOFPInputs();
-                    }
-                }, 100);
             }, 100);
         };
 
@@ -5317,9 +5441,11 @@ const RELEASE_NOTES = {
                 skyBtn.disabled = true;
                 skyBtn.textContent = 'Uploading to Cloud...';
                 executeActionAndReset(async () => {
+                    if (typeof uploadOFPToSkyplan !== 'function') {
+                        throw new Error('Skyplan upload service unavailable');
+                    }
                     await uploadOFPToSkyplan(pdfBytes, filename);
-                    if (typeof showToast !== 'undefined') showToast('OFP uploaded to Cloud', 'success');
-                    else alert('OFP uploaded to Skyplan successfully!');
+                    safeToast('OFP uploaded to Cloud', 'success');
                 });
             };
         }
@@ -5328,12 +5454,13 @@ const RELEASE_NOTES = {
         if (emailBtn) {
             emailBtn.onclick = () => {
                 executeActionAndReset(async () => {
-                    const subject = `OFP: ${flt} ${date}`;
+                    const subject = `OFP: ${flt || ''} ${date || ''}`.trim();
                     if (typeof sharePdf === 'function') {
                         await sharePdf(pdfBytes, filename, subject, `Please find attached the OFP for flight ${flt} on ${date}`);
                     } else if (typeof downloadBlob === 'function') {
-                        const blob = (pdfBytes instanceof Blob) ? pdfBytes : new Blob([pdfBytes], { type: 'application/pdf' });
-                        downloadBlob(blob, filename);
+                        downloadBlob(toBlob(pdfBytes), filename);
+                    } else {
+                        throw new Error('PDF sharing service unavailable');
                     }
                 });
             };
@@ -5343,9 +5470,10 @@ const RELEASE_NOTES = {
         if (downloadBtn) {
             downloadBtn.onclick = () => {
                 executeActionAndReset(async () => {
-                    const blob = (pdfBytes instanceof Blob) ? pdfBytes : new Blob([pdfBytes], { type: 'application/pdf' });
                     if (typeof downloadBlob === 'function') {
-                        downloadBlob(blob, filename);
+                        downloadBlob(toBlob(pdfBytes), filename);
+                    } else {
+                        throw new Error('Download service unavailable');
                     }
                 });
             };
@@ -5358,20 +5486,28 @@ const RELEASE_NOTES = {
 
         try {
             if (typeof logSecurityEvent === 'function') {
-                await logSecurityEvent('OFP_DOWNLOAD', { mode, fileName: window.originalFileName, timestamp: new Date().toISOString() });
+                await logSecurityEvent('OFP_DOWNLOAD', { 
+                    mode, 
+                    fileName: window.originalFileName || '', 
+                    timestamp: new Date().toISOString() 
+                });
             }
 
             if (!window.ofpPdfBytes) {
                 if (container) container.style.display = 'none';
-                return alert("Please Upload the OFP PDF first.");
+                alert("Please Upload the OFP PDF first.");
+                return;
             }
 
+            const pdfLib = window.PDFLib || (typeof PDFLib !== 'undefined' ? PDFLib : null);
+            if (!pdfLib) throw new Error("PDFLib library is not loaded.");
+
             // 1. Load original vector PDF
-            const sourcePdfDoc = await PDFLib.PDFDocument.load(window.ofpPdfBytes);
+            const sourcePdfDoc = await pdfLib.PDFDocument.load(window.ofpPdfBytes);
             const totalPages = sourcePdfDoc.getPageCount();
 
             // 2. Create output PDF
-            const newPdf = await PDFLib.PDFDocument.create();
+            const newPdf = await pdfLib.PDFDocument.create();
 
             // 3. Determine Cutoff
             const cutoff = typeof window.cutoffPageIndex === 'number' ? window.cutoffPageIndex : -1;
@@ -5381,135 +5517,207 @@ const RELEASE_NOTES = {
             const pagesToCopy = Array.from({ length: lastPageIndex + 1 }, (_, i) => i);
             const copiedPages = await newPdf.copyPages(sourcePdfDoc, pagesToCopy);
             
-            const fontB = await newPdf.embedFont(PDFLib.StandardFonts.HelveticaBold);
-            const fontR = await newPdf.embedFont(PDFLib.StandardFonts.Helvetica);
+            const fontB = await newPdf.embedFont(pdfLib.StandardFonts.HelveticaBold);
+            const fontR = await newPdf.embedFont(pdfLib.StandardFonts.Helvetica);
 
-            copiedPages.forEach((page, i) => {
+            const vLift = typeof V_LIFT !== 'undefined' ? V_LIFT : 0;
+            const lHeight = typeof LINE_HEIGHT !== 'undefined' ? LINE_HEIGHT : 12;
+
+            const getCoordX = coord => (coord && Array.isArray(coord.transform) && coord.transform.length > 4) ? coord.transform[4] : null;
+            const getCoordY = coord => (coord && Array.isArray(coord.transform) && coord.transform.length > 5) ? coord.transform[5] : null;
+
+            // Use standard for-loop to properly await async image embeddings per page
+            for (let i = 0; i < copiedPages.length; i++) {
+                const page = copiedPages[i];
                 newPdf.addPage(page);
                 
-                // Front Page Overlays
+                // ── Front Page Overlays (Page 0) ──
                 if (i === 0) {
-                    if (typeof currentAtisInputMode !== 'undefined' && currentAtisInputMode === 'typing') {
+                    const atisInputMode = typeof currentAtisInputMode !== 'undefined' ? currentAtisInputMode : 'typing';
+                    const coordsObj = typeof frontCoords !== 'undefined' ? frontCoords : {};
+                    const padsObj = typeof pads !== 'undefined' ? pads : null;
+
+                    // Typing Mode
+                    if (atisInputMode === 'typing') {
                         const lineHeight = 16;
                         
                         const drawWrappedField = (id, offset, coord) => {
-                            const rawText = document.getElementById(id)?.value;
-                            if (!coord || !rawText) return;
+                            const rawText = (document.getElementById(id)?.value || '').trim();
+                            const baseX = getCoordX(coord);
+                            const baseY = getCoordY(coord);
+                            if (baseX === null || baseY === null || !rawText) return;
 
                             const lines = rawText.toUpperCase().match(/.{1,50}/g) || [rawText.toUpperCase()];
-                            const baseX = coord.transform[4] + offset;
-                            let baseY = coord.transform[5] + (typeof V_LIFT !== 'undefined' ? V_LIFT : 0);
-
                             lines.forEach((line, idx) => {
                                 page.drawText(line.trim(), {
-                                    x: baseX, y: baseY - (idx * lineHeight), size: 12, font: fontB
+                                    x: baseX + offset, 
+                                    y: (baseY + vLift) - (idx * lineHeight), 
+                                    size: 12, 
+                                    font: fontB
                                 });
                             });
                         };
 
-                        drawWrappedField('front-atis', 40, typeof frontCoords !== 'undefined' ? frontCoords.atis : null);
+                        drawWrappedField('front-atis', 40, coordsObj.atis);
 
-                        const atcText = document.getElementById('front-atc')?.value;
-                        if (typeof frontCoords !== 'undefined' && frontCoords.atcLabel && atcText) {
+                        const atcText = (document.getElementById('front-atc')?.value || '').trim();
+                        const atcX = getCoordX(coordsObj.atcLabel);
+                        const atcY = getCoordY(coordsObj.atcLabel);
+                        if (atcX !== null && atcY !== null && atcText) {
                             page.drawText(atcText.toUpperCase(), {
-                                x: frontCoords.atcLabel.transform[4] + 50,
-                                y: frontCoords.atcLabel.transform[5] + (typeof V_LIFT !== 'undefined' ? V_LIFT : 0),
-                                size: 12, font: fontB
+                                x: atcX + 50,
+                                y: atcY + vLift,
+                                size: 12, 
+                                font: fontB
                             });
                         }
                     }
 
-                    if (typeof currentAtisInputMode !== 'undefined' && currentAtisInputMode === 'writing' && typeof pads !== 'undefined') {
+                    // Handwriting Mode (Awaited to avoid race condition)
+                    if (atisInputMode === 'writing' && padsObj) {
                         const embedPad = async (padName, coord, xOffset, yOffset, width, height) => {
-                            if (pads[padName]?.pad && !pads[padName].pad.isEmpty() && coord) {
+                            const baseX = getCoordX(coord);
+                            const baseY = getCoordY(coord);
+                            if (padsObj[padName]?.pad && !padsObj[padName].pad.isEmpty() && baseX !== null && baseY !== null) {
                                 try {
-                                    const img = await newPdf.embedPng(pads[padName].pad.toDataURL());
+                                    const dataUrl = padsObj[padName].pad.toDataURL();
+                                    const img = await newPdf.embedPng(dataUrl);
                                     page.drawImage(img, {
-                                        x: coord.transform[4] + xOffset,
-                                        y: coord.transform[5] + yOffset,
-                                        width, height
+                                        x: baseX + xOffset,
+                                        y: baseY + yOffset,
+                                        width, 
+                                        height
                                     });
-                                } catch (e) { console.error(`${padName} drawing error`, e); }
+                                } catch (e) { 
+                                    console.error(`${padName} drawing error:`, e); 
+                                }
                             }
                         };
                         
-                        if (typeof frontCoords !== 'undefined') {
-                            embedPad('atis', frontCoords.atis, 40, -15, 150, 40);
-                            embedPad('atc', frontCoords.atcLabel, 50, -15, 150, 40);
-                        }
+                        await embedPad('atis', coordsObj.atis, 40, -15, 150, 40);
+                        await embedPad('atc', coordsObj.atcLabel, 50, -15, 150, 40);
                     }
 
                     // PIC Block, Reason, Altimeters
-                    if (typeof frontCoords !== 'undefined') {
-                        const vLift = typeof V_LIFT !== 'undefined' ? V_LIFT : 0;
-                        const drawTextSafely = (id, coord, shiftX) => {
-                            const val = document.getElementById(id)?.value || document.getElementById(id)?.innerText || "";
-                            if (coord && val && val !== '-') {
-                                page.drawText(val.toUpperCase(), { x: coord.transform[4] + shiftX, y: coord.transform[5] + vLift, size: 12, font: fontB });
-                            }
-                        };
+                    const drawTextSafely = (id, coord, shiftX) => {
+                        const val = (document.getElementById(id)?.value || document.getElementById(id)?.innerText || "").trim();
+                        const baseX = getCoordX(coord);
+                        const baseY = getCoordY(coord);
+                        if (baseX !== null && baseY !== null && val && val !== '-') {
+                            page.drawText(val.toUpperCase(), { 
+                                x: baseX + shiftX, 
+                                y: baseY + vLift, 
+                                size: 12, 
+                                font: fontB 
+                            });
+                        }
+                    };
 
-                        drawTextSafely('view-pic-block', frontCoords.picBlockLabel, 65);
-                        drawTextSafely('front-extra-reason', frontCoords.reasonLabel, 175);
-                        drawTextSafely('front-altm1', frontCoords.altm1, 50);
-                        drawTextSafely('front-stby', frontCoords.stby, 40);
-                        drawTextSafely('front-altm2', frontCoords.altm2, 50);
+                    drawTextSafely('view-pic-block', coordsObj.picBlockLabel, 65);
+                    drawTextSafely('front-extra-reason', coordsObj.reasonLabel, 175);
+                    drawTextSafely('front-altm1', coordsObj.altm1, 50);
+                    drawTextSafely('front-stby', coordsObj.stby, 40);
+                    drawTextSafely('front-altm2', coordsObj.altm2, 50);
 
-                        // Signature
-                        if (typeof pads !== 'undefined' && pads.main?.pad && !pads.main.pad.isEmpty() && frontCoords.reasonLabel) {
-                            newPdf.embedPng(pads.main.pad.toDataURL()).then(sigImg => {
-                                page.drawImage(sigImg, {
-                                    x: frontCoords.reasonLabel.transform[4],
-                                    y: frontCoords.reasonLabel.transform[5] + 40,
-                                    width: 100, height: 35
-                                });
-                            }).catch(e => console.warn('Failed to embed signature', e));
+                    // Captain Signature (Awaited to prevent early PDF serialization)
+                    const reasonX = getCoordX(coordsObj.reasonLabel);
+                    const reasonY = getCoordY(coordsObj.reasonLabel);
+                    if (padsObj?.main?.pad && !padsObj.main.pad.isEmpty() && reasonX !== null && reasonY !== null) {
+                        try {
+                            const sigImg = await newPdf.embedPng(padsObj.main.pad.toDataURL());
+                            page.drawImage(sigImg, {
+                                x: reasonX,
+                                y: reasonY + 40,
+                                width: 100, 
+                                height: 35
+                            });
+                        } catch (e) { 
+                            console.warn('Failed to embed signature:', e); 
                         }
                     }
                 }
 
-                // Flight Log Overlays
+                // ── Flight Log Waypoint Overlays ──
                 const drawWp = (list, pre) => {
-                    if (!list) return;
-                    const vLift = typeof V_LIFT !== 'undefined' ? V_LIFT : 0;
-                    const lHeight = typeof LINE_HEIGHT !== 'undefined' ? LINE_HEIGHT : 12;
+                    if (!Array.isArray(list)) return;
                     
                     list.forEach((wp, idx) => {
-                        if (wp.page === i && !wp.isTakeoff) {
+                        if (wp && wp.page === i && !wp.isTakeoff) {
                             const mainY = wp.y_anchor;
-                            const getVal = id => document.getElementById(id)?.value || "";
+                            if (typeof mainY !== 'number') return;
+
+                            const getVal = id => (document.getElementById(id)?.value || "").trim();
                             
-                            const a = getVal(`${pre}-a-${idx}`).replace(':','');
+                            const a = getVal(`${pre}-a-${idx}`).replace(':', '');
                             const f = getVal(`${pre}-f-${idx}`);
                             const n = getVal(`${pre}-n-${idx}`);
                             const agl = getVal(`${pre}-agl-${idx}`);
 
-                            if (wp.eto && typeof TIME_X !== 'undefined') page.drawText(wp.eto, { x: TIME_X, y: mainY + lHeight + vLift, size: 12, font: fontB, color: PDFLib.rgb(0,0,0.5) });
-                            if (a && typeof ATO_X !== 'undefined') page.drawText(a, { x: ATO_X, y: mainY + vLift, size: 12, font: fontR });
-                            if (f && typeof FOB_X !== 'undefined') page.drawText(f, { x: FOB_X, y: mainY - lHeight + vLift, size: 10, font: fontB });
-                            if (n && typeof NOTES_X !== 'undefined') page.drawText(n.toUpperCase(), { x: NOTES_X, y: mainY - lHeight + vLift, size: 10, font: fontB });
-                            if (agl) page.drawText(agl, { x: 115, y: mainY - lHeight + vLift, size: 10, font: fontB });
+                            if (wp.eto && typeof TIME_X !== 'undefined') {
+                                page.drawText(wp.eto, { 
+                                    x: TIME_X, 
+                                    y: mainY + lHeight + vLift, 
+                                    size: 12, 
+                                    font: fontB, 
+                                    color: pdfLib.rgb(0, 0, 0.5) 
+                                });
+                            }
+                            if (a && typeof ATO_X !== 'undefined') {
+                                page.drawText(a, { 
+                                    x: ATO_X, 
+                                    y: mainY + vLift, 
+                                    size: 12, 
+                                    font: fontR 
+                                });
+                            }
+                            if (f && typeof FOB_X !== 'undefined') {
+                                page.drawText(f, { 
+                                    x: FOB_X, 
+                                    y: mainY - lHeight + vLift, 
+                                    size: 10, 
+                                    font: fontB 
+                                });
+                            }
+                            if (n && typeof NOTES_X !== 'undefined') {
+                                page.drawText(n.toUpperCase(), { 
+                                    x: NOTES_X, 
+                                    y: mainY - lHeight + vLift, 
+                                    size: 10, 
+                                    font: fontB 
+                                });
+                            }
+                            if (agl) {
+                                page.drawText(agl, { 
+                                    x: 115, 
+                                    y: mainY - lHeight + vLift, 
+                                    size: 10, 
+                                    font: fontB 
+                                });
+                            }
                         }
                     });
                 };
 
                 if (typeof waypoints !== 'undefined') drawWp(waypoints, 'o');
                 if (typeof alternateWaypoints !== 'undefined') drawWp(alternateWaypoints, 'a');
-            });
+            }
 
             // 5. Save PDF
             const bytes = await newPdf.save();
-            const flt = document.getElementById('view-flt')?.innerText || document.getElementById('j-flt')?.value || 'OFP';
-            const date = document.getElementById('view-date')?.innerText || document.getElementById('j-date')?.value || '';
+            const flt = (document.getElementById('view-flt')?.innerText || document.getElementById('j-flt')?.value || 'OFP').replace(/\s+/g, '');
+            const date = (document.getElementById('view-date')?.innerText || document.getElementById('j-date')?.value || '').trim();
             const filename = typeof generateOFPDFilename === 'function' ? generateOFPDFilename(flt, date) : `OFP_${flt}.pdf`;
             
             window.lastGeneratedOFPPdfBytes = bytes;
 
-            // Hide loading indicator before opening modal
             if (container) container.style.display = 'none';
 
-            // 6. Display Modal using your createModal layout
-            showOFPFinalizeModal(bytes, filename, flt, date);
+            // 6. Display Modal or Fallback Download
+            if (typeof showOFPFinalizeModal === 'function') {
+                showOFPFinalizeModal(bytes, filename, flt, date);
+            } else if (typeof downloadBlob === 'function') {
+                downloadBlob(new Blob([bytes], { type: 'application/pdf' }), filename);
+            }
 
         } catch (error) {
             window.lastGeneratedOFPPdfBytes = null;
@@ -7401,62 +7609,69 @@ window.navigateToADDTab = function(tailNumber) {
 // ==========================================
 
 function convertTripTime(timeStr) {
-    if (!timeStr || timeStr === '-') return '';
-    // Expect "HH.MM"
-    const [h, m] = timeStr.split('.');
-    return (h || '00').padStart(2,'0') + (m || '00').padStart(2,'0');
+    if (!timeStr || timeStr === '-') return '00:00';
+    const clean = String(timeStr).replace('.', ':').trim();
+    const parts = clean.split(':');
+    if (parts.length === 2) {
+        return `${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}`;
+    }
+    return clean || '00:00';
 }
 
 async function fetchFlightIdFromRoster(flightDateStr, flightNumberRaw, depIcaoRaw) {
-
-    const token = await getValidSkyplanToken();
+    const token = typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken() : null;
     if (!token) {
-        console.error('Valid Skyplan token unavailable (token missing, expired, or prompt dismissed).');
+        console.error('Valid Skyplan token unavailable.');
         return null;
     }
 
     let employeeId = null;
     try {
         const employee = decodeJWT(token);
-        employeeId = employee.employeeid || null;
+        employeeId = employee.employeeid || employee.EmployeeID || employee.employeeId || 
+                     employee.nameid || employee.sub || 
+                     employee['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier'] || null;
     } catch (e) {
-        console.warn('Failed to decode JWT', e);
+        console.warn('Failed to decode JWT for EmployeeID', e);
     }
 
     // Clean inputs
-    const flightNumber = String(parseInt(flightNumberRaw.replace(/\D/g, ''), 10)); 
-    const depIcao = depIcaoRaw.replace(/[^A-Z]/ig, '').toUpperCase(); 
+    const flightDigits = String(flightNumberRaw || '').replace(/\D/g, '');
+    const cleanFlightNum = flightDigits ? String(parseInt(flightDigits, 10)) : '';
+    const depIcao = String(depIcaoRaw || '').replace(/[^A-Za-z]/g, '').toUpperCase();
 
-    // Date Parsing
-    let flightDate;
-    if (flightDateStr.includes('-')) {
-        flightDate = flightDateStr;
-    } else {
-        const parts = (flightDateStr || '').split(/[\/\.]/);
-        const day = (parts[0] || '01').trim();
-        const month = (parts[1] || '01').trim();
-        let year = (parts[2] || '2026').trim();
-        if (year.length === 2) year = `20${year}`; 
-        flightDate = `${year}-${month.padStart(2,'0')}-${day.padStart(2,'0')}`;
-    }
-    const baseDate = new Date(flightDate);
-    if (isNaN(baseDate.getTime())) {
-        console.error("Date parsing failed completely.");
-        return null;
+    // Local Date Parsing (avoiding UTC timezone shift)
+    let baseDate = new Date();
+    if (flightDateStr) {
+        const parts = String(flightDateStr).split(/[-/.]/);
+        if (parts.length === 3) {
+            if (parts[0].length === 4) {
+                baseDate = new Date(parts[0], parseInt(parts[1], 10) - 1, parts[2]);
+            } else if (parts[2].length === 4 || parts[2].length === 2) {
+                const yr = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
+                baseDate = new Date(yr, parseInt(parts[1], 10) - 1, parts[0]);
+            }
+        }
     }
 
-    // Date Window
+    const formatLocalDate = (d) => {
+        const yr = d.getFullYear();
+        const mo = String(d.getMonth() + 1).padStart(2, '0');
+        const dy = String(d.getDate()).padStart(2, '0');
+        return `${yr}-${mo}-${dy}`;
+    };
+
     const fromDate = new Date(baseDate);
     fromDate.setDate(fromDate.getDate() - 1);
     const toDate = new Date(baseDate);
-    toDate.setDate(toDate.getDate() + 1); 
+    toDate.setDate(toDate.getDate() + 1);
 
     const payload = {
-        EmployeeID: employeeId,
-        From: fromDate.toISOString().slice(0,10),
-        To: toDate.toISOString().slice(0,10)
+        EmployeeID: String(employeeId || ''),
+        From: formatLocalDate(fromDate),
+        To: formatLocalDate(toDate)
     };
-    
+
     try {
         const resp = await fetch('https://kcskyplanapi.airastana.com/api/v1/crew-roster-flights-details', {
             method: 'POST',
@@ -7466,70 +7681,73 @@ async function fetchFlightIdFromRoster(flightDateStr, flightNumberRaw, depIcaoRa
             },
             body: JSON.stringify(payload)
         });
-        
-        
+
         if (!resp.ok) {
-            if (resp.status === 401) {
-                console.error('401 Unauthorized - Your Skyplan token has expired or is invalid.');
-            }
-            const errText = await resp.text();
-            console.error(`Error Response Body:`, errText);
-            throw new Error(`Status ${resp.status}`);
-        }
-        
-        const data = await resp.json();
-        const flights = data.Flights || [];
-
-        const match = flights.find(f => {
-            const apiFltNum = f.FlightNumber.toString();
-            const apiIcao = (f.DepartureStationIcaoCode || '').toUpperCase();
-            const apiIata = (f.DepartureStationCode || '').toUpperCase();
-            
-            const isMatch = ['KC', 'FS'].includes(f.CarrierCode) && 
-                            apiFltNum === flightNumber && 
-                            (apiIcao === depIcao || apiIata === depIcao);
-            
-            return isMatch;
-        });
-
-        if (match) {
-            return match.ID;
-        } else {
+            const errText = await resp.text().catch(() => '');
+            console.error(`Roster Error (HTTP ${resp.status}):`, errText);
             return null;
         }
 
+        const data = await resp.json();
+        const flights = Array.isArray(data.Flights) ? data.Flights : [];
+
+        const allowedCarriers = ['KC', 'KZR', 'AYN', 'FS'];
+
+        const match = flights.find(f => {
+            if (!f) return false;
+            const carrier = String(f.CarrierCode || '').trim().toUpperCase();
+            const rawApiFlt = String(f.FlightNumber || '').replace(/\D/g, '');
+            const apiFltNum = rawApiFlt ? String(parseInt(rawApiFlt, 10)) : '';
+            
+            const apiIcao = String(f.DepartureStationIcaoCode || '').toUpperCase();
+            const apiIata = String(f.DepartureStationCode || '').toUpperCase();
+
+            return allowedCarriers.includes(carrier) &&
+                   apiFltNum === cleanFlightNum &&
+                   (apiIcao === depIcao || apiIata === depIcao);
+        });
+
+        return match ? (match.ID || match.id || match.FlightID || null) : null;
     } catch (e) {
+        console.error("fetchFlightIdFromRoster exception:", e);
         return null;
     }
 }
 
 async function sendTripInfo() {
-    const token = await getValidSkyplanToken();
+    const safeToast = (msg, type = 'info') => {
+        if (typeof showToast === 'function') showToast(msg, type);
+        else if (type === 'error') alert(msg);
+    };
+
+    const token = typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken() : null;
     if (!token) {
-        showToast('Missing Skyplan token.', 'error');
+        safeToast('Missing Skyplan token.', 'error');
         return;
     }
 
-    const flightDateStr = (document.getElementById('view-date')?.innerText || '').trim();
-    const flightNumberRaw = (document.getElementById('view-flt')?.innerText || '').trim();
-    const flightNumber = flightNumberRaw.replace(/^KC/i, '').replace(/^AYN/i, ''); 
-    const depIcao = (document.getElementById('view-dep')?.innerText || '').trim();
+    const flightDateStr = (document.getElementById('view-date')?.innerText || document.getElementById('j-date')?.value || '').trim();
+    const flightNumberRaw = (document.getElementById('view-flt')?.innerText || document.getElementById('j-flt')?.value || '').trim();
+    const flightNumber = flightNumberRaw.replace(/^[A-Za-z\s]+/i, '');
+    const depIcao = (document.getElementById('view-dep')?.innerText || document.getElementById('j-dep')?.value || '').trim();
 
-    let externalFlightId = window.currentExternalFlightId;
+    let externalFlightId = window.currentExternalFlightId || localStorage.getItem('activeExternalFlightId');
 
     if (!externalFlightId) {
-        showToast('Fetching flight ID from roster…', 'info');
+        safeToast('Fetching flight ID from roster…', 'info');
         externalFlightId = await fetchFlightIdFromRoster(flightDateStr, flightNumber, depIcao);
         
         if (!externalFlightId) {
-            showToast('Could not find flight in roster.', 'error');
+            safeToast('Could not find flight in roster.', 'error');
             return;
         }
         window.currentExternalFlightId = externalFlightId;
     }
 
-    showToast('Fetching crew manifest…', 'info');
-    const crewInfo = await fetchCrewInfo(externalFlightId, token);
+    safeToast('Fetching crew manifest…', 'info');
+    const crewInfo = (typeof fetchCrewInfo === 'function') 
+        ? await fetchCrewInfo(externalFlightId, token) 
+        : null;
 
     const mtow = parseInt(document.getElementById('view-mtow')?.innerText) || 0;
     const mlw  = parseInt(document.getElementById('view-mlw')?.innerText) || 0;
@@ -7537,22 +7755,13 @@ async function sendTripInfo() {
     const activeFuelData = window.fuelData || (typeof fuelData !== 'undefined' ? fuelData : []);
     const tripItem = activeFuelData.find(i => i.name === 'TRIP');
     const tripTimeRaw = tripItem ? tripItem.time : '';
-    
-    // Ensure HH:MM time format
-    let tripTime = '00:00';
-    if (tripTimeRaw) {
-        const cleanTime = tripTimeRaw.replace('.', ':').trim();
-        const parts = cleanTime.split(':');
-        if (parts.length === 2) {
-            tripTime = `${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}`;
-        }
-    }
+    const tripTime = convertTripTime(tripTimeRaw);
 
     const picBlockElem = document.getElementById('view-pic-block');
     let picBlockVal = NaN;
     if (picBlockElem) {
         const rawText = picBlockElem.value !== undefined ? picBlockElem.value : picBlockElem.innerText;
-        picBlockVal = parseInt(rawText.replace(/\D/g, ''), 10);
+        picBlockVal = parseInt(String(rawText).replace(/\D/g, ''), 10);
     }
     const rampFuel = !isNaN(picBlockVal) && picBlockVal > 0 ? picBlockVal : (window.blockFuelValue || (typeof blockFuelValue !== 'undefined' ? blockFuelValue : 0));
 
@@ -7561,19 +7770,42 @@ async function sendTripInfo() {
     const tripFuel = tripItem ? parseInt(tripItem.fuel) || 0 : 0;
     const takeOffFuel = Math.max(0, rampFuel - taxiFuel);
 
-    const ofpRequest = window.ofpRequestNumber || (typeof ofpRequestNumber !== 'undefined' ? ofpRequestNumber : '');
+    const ofpRequest = window.ofpRequestNumber || (typeof ofpRequestNumber !== 'undefined' ? ofpRequestNumber : '') || document.getElementById('j-ofp-req')?.value || '01';
     
-    let fcCount = parseInt(document.getElementById('j-fc-count')?.value) || 2;
-    let ccCount = parseInt(document.getElementById('j-cc-count')?.value) || 4;
-    let defaultCaptain = localStorage.getItem('efb_captain_name') || '';
+    // ── CREW & CAPTAIN RESOLUTION ──
+    const members = (crewInfo && Array.isArray(crewInfo.crewData)) ? crewInfo.crewData : (Array.isArray(window.crewData) ? window.crewData : []);
+    
+    const flightDeckPositions = ['CP', 'CAPT', 'PIC', 'P1', 'FO', 'SIC', 'P2', 'SO'];
+    const captainPositions = ['CP', 'CAPT', 'PIC', 'P1'];
+    const deadheadPositions = ['DHC', 'DEADHEAD'];
 
-    if (crewInfo) {
-        if (crewInfo.captainName) defaultCaptain = crewInfo.captainName;
-        if (crewInfo.fcCount) fcCount = crewInfo.fcCount;
-        if (crewInfo.ccCount >= 0) ccCount = crewInfo.ccCount;
+    let defaultCaptain = '';
+    let fcCount = 0;
+    let ccCount = 0;
+    let dhcCount = 0;
+
+    if (members.length > 0) {
+        members.forEach(m => {
+            const pos = String(m.Position || '').trim().toUpperCase();
+            if (deadheadPositions.includes(pos)) {
+                dhcCount++;
+            } else if (flightDeckPositions.includes(pos)) {
+                fcCount++;
+                if (captainPositions.includes(pos) && !defaultCaptain) {
+                    defaultCaptain = `${m.FirstName || ''} ${m.LastName || ''}`.trim().toUpperCase();
+                }
+            } else {
+                ccCount++;
+            }
+        });
     }
 
-    // Extract signature image if available, or generate minimal valid 1x1 Base64 PNG
+    // Fallbacks if manifest was empty
+    if (!defaultCaptain) defaultCaptain = localStorage.getItem('efb_captain_name') || '';
+    if (fcCount === 0) fcCount = parseInt(document.getElementById('j-fc-count')?.value) || 2;
+    if (ccCount === 0) ccCount = parseInt(document.getElementById('j-cc-count')?.value) || 4;
+
+    // Extract signature image
     let signBase64 = '';
     try {
         if (typeof pads !== 'undefined' && pads?.main?.pad && !pads.main.pad.isEmpty()) {
@@ -7581,7 +7813,7 @@ async function sendTripInfo() {
         }
     } catch (e) {}
 
-    // Minimal valid 1x1 transparent PNG Base64 fallback if empty
+    // Minimal valid 1x1 transparent PNG Base64 fallback
     if (!signBase64) {
         signBase64 = "iVBORw0KGgoAAAANSU5EUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
     }
@@ -7591,50 +7823,55 @@ async function sendTripInfo() {
             <div style="grid-column: 1 / -1;">
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim); display: block;">Captain Name</label>
                 <input type="text" id="sp-capt" value="${defaultCaptain}" placeholder="JOHN DOE"
-                       style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px;">
+                       style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; box-sizing: border-box;">
             </div>
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim); display: block;">MTOW (kg)</label>
-                <input type="number" id="sp-mtow" value="${mtow}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px;">
+                <input type="number" id="sp-mtow" value="${mtow}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; box-sizing: border-box;">
             </div>
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim); display: block;">MLW (kg)</label>
-                <input type="number" id="sp-mlw" value="${mlw}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px;">
+                <input type="number" id="sp-mlw" value="${mlw}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; box-sizing: border-box;">
             </div>
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim); display: block;">Ramp Fuel (kg)</label>
-                <input type="number" id="sp-ramp" value="${rampFuel}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px;">
+                <input type="number" id="sp-ramp" value="${rampFuel}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; box-sizing: border-box;">
             </div>
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim); display: block;">Taxi Fuel (kg)</label>
-                <input type="number" id="sp-taxi" value="${taxiFuel}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px;">
+                <input type="number" id="sp-taxi" value="${taxiFuel}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; box-sizing: border-box;">
             </div>
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim); display: block;">TakeOff Fuel (kg)</label>
-                <input type="number" id="sp-tof" value="${takeOffFuel}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px;">
+                <input type="number" id="sp-tof" value="${takeOffFuel}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; box-sizing: border-box;">
             </div>
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim); display: block;">Trip Fuel (kg)</label>
-                <input type="number" id="sp-tripfuel" value="${tripFuel}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px;">
+                <input type="number" id="sp-tripfuel" value="${tripFuel}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; box-sizing: border-box;">
             </div>
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim); display: block;">Trip Time</label>
-                <input type="text" id="sp-triptime" value="${tripTime}" placeholder="HH:MM" maxlength="5" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px;">
+                <input type="text" id="sp-triptime" value="${tripTime}" placeholder="HH:MM" maxlength="5" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; box-sizing: border-box;">
             </div>
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim); display: block;">OFP Request</label>
-                <input type="text" id="sp-ofp" value="${ofpRequest}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px;">
+                <input type="text" id="sp-ofp" value="${ofpRequest}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; box-sizing: border-box;">
             </div>
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim); display: block;">Flight Crew</label>
-                <input type="number" id="sp-fc" value="${fcCount}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px;">
+                <input type="number" id="sp-fc" value="${fcCount}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; box-sizing: border-box;">
             </div>
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim); display: block;">Cabin Crew</label>
-                <input type="number" id="sp-cc" value="${ccCount}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px;">
+                <input type="number" id="sp-cc" value="${ccCount}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; box-sizing: border-box;">
             </div>
         </div>
     `;
+
+    if (typeof createModal !== 'function') {
+        alert("createModal service is unavailable.");
+        return;
+    }
 
     createModal({
         title: 'Trip Info',
@@ -7656,10 +7893,14 @@ async function sendTripInfo() {
             const finalTripF = parseInt(document.getElementById('sp-tripfuel')?.value) || 0;
             const finalTime = document.getElementById('sp-triptime')?.value.trim() || '00:00';
             const finalOFP = document.getElementById('sp-ofp')?.value.trim() || '';
-            const finalFC = parseInt(document.getElementById('sp-fc')?.value) || 2;
-            const finalCC = parseInt(document.getElementById('sp-cc')?.value) || 4;
+            const finalFC = parseInt(document.getElementById('sp-fc')?.value) || 0;
+            const finalCC = parseInt(document.getElementById('sp-cc')?.value) || 0;
 
-            if (finalCapt) localStorage.setItem('efb_captain_name', finalCapt);
+            if (finalCapt) {
+                try {
+                    localStorage.setItem('efb_captain_name', finalCapt);
+                } catch (e) {}
+            }
 
             const payload = {
                 ExternalFlightID: Number(externalFlightId),
@@ -7672,18 +7913,18 @@ async function sendTripInfo() {
                 TakeOffFuelKg: finalTOF,
                 TripFuelKg: finalTripF,
                 OperationalFlightPlanRequestNumber: finalOFP,
-                DeadheadQuantity: "0/0",
+                DeadheadQuantity: `0/${dhcCount}`,
                 CrewQuantity: `${finalFC}/${finalCC}`,
                 CaptainCrewQuantity: finalFC,
                 OtherCrewQuantity: finalCC,
                 CaptainDeadheadQuantity: 0,
-                OtherDeadheadQuantity: 0,
+                OtherDeadheadQuantity: dhcCount,
                 CreatedBy: (() => {
                     let user = localStorage.getItem('efb_user');
                     if (!user) {
                         try {
                             const decoded = decodeJWT(token);
-                            user = decoded.preferred_username || decoded.sub;
+                            user = decoded.preferred_username || decoded.sub || decoded.name;
                         } catch(e) {}
                     }
                     return user || 'unknown_user';
@@ -7692,7 +7933,7 @@ async function sendTripInfo() {
                 Base64SignImage: signBase64
             };
 
-            showToast('Sending data to Skyplan...', 'info');
+            safeToast('Sending data to Skyplan...', 'info');
 
             try {
                 const response = await fetch('https://kcskyplanapi.airastana.com/api/v1/trip-info', {
@@ -7705,46 +7946,55 @@ async function sendTripInfo() {
                 });
 
                 if (response.ok) {
-                    showToast('Fuel data sent to Skyplan ✅', 'success');
+                    safeToast('Fuel data sent to Skyplan ✅', 'success');
                 } else {
                     const errText = await response.text();
                     throw new Error(`Server error ${response.status}: ${errText}`);
                 }
             } catch (error) {
                 console.error('Skyplan upload failed:', error);
-                showToast('Failed to send: ' + error.message, 'error');
+                safeToast('Failed to send: ' + error.message, 'error');
             }
         }
     });
 
-    requestAnimationFrame(() => {
+    // Auto-calculate Takeoff Fuel on Ramp/Taxi change
+    setTimeout(() => {
         const rampInput = document.getElementById('sp-ramp');
         const taxiInput = document.getElementById('sp-taxi');
         const tofInput = document.getElementById('sp-tof');
 
         const updateTOF = () => {
-            const r = parseInt(rampInput.value) || 0;
-            const t = parseInt(taxiInput.value) || 0;
-            tofInput.value = Math.max(0, r - t);
+            const r = parseInt(rampInput?.value) || 0;
+            const t = parseInt(taxiInput?.value) || 0;
+            if (tofInput) tofInput.value = Math.max(0, r - t);
         };
 
         if (rampInput && taxiInput && tofInput) {
             rampInput.addEventListener('input', updateTOF);
             taxiInput.addEventListener('input', updateTOF);
         }
-    });
+    }, 50);
 }
 
 function decodeJWT(token) {
+    if (!token || typeof token !== 'string') return {};
     try {
-        let payload = token.split('.')[1];
-        // 3. Fix Base64 decoding (Make it URL-safe and pad it correctly)
-        payload = payload.replace(/-/g, '+').replace(/_/g, '/');
+        const cleanToken = token.trim().replace(/^Bearer\s+/i, '').replace(/^"+|"+$/g, '').trim();
+        const parts = cleanToken.split('.');
+        if (parts.length !== 3) return {};
+
+        let payload = parts[1].replace(/-/g, '+').replace(/_/g, '/');
         const pad = payload.length % 4;
-        if (pad) {
-            payload += new Array(5 - pad).join('=');
-        }
-        return JSON.parse(atob(payload));
+        if (pad) payload += '='.repeat(4 - pad);
+
+        const decodedStr = decodeURIComponent(
+            atob(payload)
+                .split('')
+                .map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+                .join('')
+        );
+        return JSON.parse(decodedStr);
     } catch (e) {
         console.error('Failed to decode JWT:', e);
         return {};
@@ -7752,9 +8002,10 @@ function decodeJWT(token) {
 }
 
 function getDepartureICAO(routeStr) {
+    if (!routeStr) return '';
     const tokens = routeStr.trim().split(/\s+/);
     for (const token of tokens) {
-        if (/^[A-Z]{4}$/.test(token)) return token;
+        if (/^[A-Z]{4}$/i.test(token)) return token.toUpperCase();
     }
     return '';
 }
@@ -7969,44 +8220,102 @@ function getDepartureICAO(routeStr) {
     }
 
     async function preloadAssignedOFPs(flights, token) {
-        if (!navigator.onLine || !token || !Array.isArray(flights) || flights.length === 0) return;
+        if (!navigator.onLine || !Array.isArray(flights) || flights.length === 0) return;
 
-        // 1. Run automatic cleanup to delete OFPs older than 7 days
-        await cleanupOldOfflineOFPs(7);
+        // Auto-resolve token if omitted or expired
+        const authToken = token || (typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken().catch(() => null) : null);
+        if (!authToken) return;
+
+        // 1. Run automatic cleanup if utility is available (non-fatal)
+        if (typeof cleanupOldOfflineOFPs === 'function') {
+            try {
+                await cleanupOldOfflineOFPs(7);
+            } catch (cleanupErr) {
+                console.warn("[Cache Cleanup Warning]", cleanupErr);
+            }
+        }
 
         const now = new Date();
 
-        // 2. Pre-cache eligible assigned flights (< 36 hours in future)
+        // 2. Pre-cache eligible assigned flights (-12h past to +36h future)
         for (const f of flights) {
-            if (!f.ID) continue;
-            const flightId = f.ID;
-            const flightNum = `${f.CarrierCode}${f.FlightNumber}`;
-            const dateStr = f.StdLt ? f.StdLt.split('T')[0] : '';
+            if (!f || typeof f !== 'object') continue;
 
-            const stdDate = f.StdLt ? new Date(f.StdLt) : null;
-            const hoursUntilStd = stdDate ? (stdDate - now) / (1000 * 60 * 60) : 0;
+            const flightId = f.ID || f.id || f.FlightID || f.FlightId;
+            if (!flightId) continue;
 
-            if (hoursUntilStd > 36) {
+            const carrier = (f.CarrierCode || f.carrierCode || '').trim();
+            const rawFltNum = String(f.FlightNumber || f.flightNumber || '').trim();
+            const flightNum = rawFltNum.startsWith(carrier) ? rawFltNum : `${carrier}${rawFltNum}`;
+
+            const rawStd = f.StdLt || f.Std || f.std || f.Date || '';
+            const dateStr = rawStd ? String(rawStd).split('T')[0].split(' ')[0] : '';
+
+            // Safe ISO conversion for cross-browser date parsing
+            let hoursUntilStd = 0;
+            if (rawStd) {
+                const formattedIso = String(rawStd).replace(' ', 'T');
+                const stdDate = new Date(formattedIso);
+                if (!isNaN(stdDate.getTime())) {
+                    hoursUntilStd = (stdDate.getTime() - now.getTime()) / (1000 * 60 * 60);
+                }
+            }
+
+            // Only pre-cache flights departing between 12 hours ago and 36 hours ahead
+            if (hoursUntilStd > 36 || hoursUntilStd < -12) {
                 continue;
             }
 
             try {
-                const existing = await getPdfFromOfflineCache(flightId, flightNum, dateStr);
-                if (!existing) {
-                    await fetchSkyplanOFPBytes(flightId, token, flightNum, dateStr);
+                let hasValidCache = false;
+                if (typeof getPdfFromOfflineCache === 'function') {
+                    const existing = await getPdfFromOfflineCache(flightId, flightNum, dateStr);
+                    if (existing && existing.pdfBytes && (existing.pdfBytes.byteLength || existing.pdfBytes.length || 0) > 500) {
+                        hasValidCache = true;
+                    }
+                }
+
+                if (!hasValidCache && typeof fetchSkyplanOFPBytes === 'function') {
+                    await fetchSkyplanOFPBytes(flightId, authToken, flightNum, dateStr);
                 }
             } catch (e) {
-                console.info(`${flightNum}: ${e.message}`);
+                console.info(`[Preload Skipped] ${flightNum}: ${e.message}`);
             }
         }
     }
 
     async function fetchSkyplanOFPBytes(flightId, token, flightNum = '', dateStr = '') {
-        // 0. Offline Check
+        if (!flightId) {
+            throw new Error("Cannot fetch OFP: Missing flightId.");
+        }
+
+        const safeGetOffline = async () => {
+            if (typeof getPdfFromOfflineCache === 'function') {
+                try {
+                    const cached = await getPdfFromOfflineCache(flightId, flightNum, dateStr);
+                    if (cached && cached.pdfBytes && (cached.pdfBytes.byteLength || cached.pdfBytes.length) > 0) {
+                        return cached;
+                    }
+                } catch (e) {
+                    console.warn("[Offline Cache Read Error]", e);
+                }
+            }
+            return null;
+        };
+
+        // 0. Offline Early Exit
         if (!navigator.onLine) {
-            const offlineData = await getPdfFromOfflineCache(flightId, flightNum, dateStr);
+            const offlineData = await safeGetOffline();
             if (offlineData) return offlineData;
             throw new Error(`Device offline. ${flightNum || 'Flight'} has not been cached for offline use yet.`);
+        }
+
+        // Auto-resolve token if omitted
+        const authToken = token || (typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken().catch(() => null) : null);
+        if (!authToken) {
+            const offlineData = await safeGetOffline();
+            if (offlineData) return offlineData;
+            throw new Error("Skyplan authentication token missing or expired.");
         }
 
         // 1. Query v2 for finalization metadata
@@ -8015,36 +8324,48 @@ function getDepartureICAO(routeStr) {
 
         try {
             const v2Resp = await fetch(`https://kcskyplanapi.airastana.com/api/v2/flights/${flightId}/ofp`, {
-                headers: { 'Authorization': `Bearer ${token}` }
+                headers: { 'Authorization': `Bearer ${authToken}` }
             });
             
             v2Status = v2Resp.status;
 
             if (v2Resp.ok) {
                 const v2Data = await v2Resp.json();
-                const filledObj = v2Data['Filled Document'] || v2Data.FilledDocument;
-                if (filledObj && typeof filledObj === 'object') {
+                const filledObj = v2Data['Filled Document'] || v2Data.FilledDocument || v2Data.filledDocument;
+                const hasFilledFlag = v2Data.HasFilledDocument || v2Data.hasFilledDocument || v2Data.isFinalized || v2Data.IsFinalized;
+                
+                if ((filledObj && typeof filledObj === 'object') || hasFilledFlag === true || hasFilledFlag === 'true') {
                     isFinalizedOnServer = true;
-                    localStorage.setItem(`skyplan_finalized_${flightId}`, 'true');
+                    try {
+                        localStorage.setItem(`skyplan_finalized_${flightId}`, 'true');
+                    } catch (e) {}
                 }
             }
         } catch (e) {
             console.warn('[Skyplan v2 Metadata Warning]', e);
         }
 
-        // Immediate bail-out if v2 returned 422 (flight plan not generated by dispatch yet)
+        // Immediate bail-out if flight plan is not generated by dispatch
         if (v2Status === 422) {
             throw new Error(`OFP not generated by flight dispatch yet (HTTP 422).`);
         }
 
         // 2. Query v1 endpoint for PDF payload
         const v1Url = `https://kcskyplanapi.airastana.com/api/v1/flights/${flightId}/ofp`;
-        const v1Resp = await fetch(v1Url, { headers: { 'Authorization': `Bearer ${token}` } }).catch(() => null);
-
-        if (!v1Resp) {
-            const offlineData = await getPdfFromOfflineCache(flightId, flightNum, dateStr);
+        let v1Resp = null;
+        try {
+            v1Resp = await fetch(v1Url, { headers: { 'Authorization': `Bearer ${authToken}` } });
+        } catch (netErr) {
+            console.warn("[Skyplan v1 Network Error]", netErr);
+            const offlineData = await safeGetOffline();
             if (offlineData) return offlineData;
-            throw new Error("Network request failed.");
+            throw new Error("Network request failed while downloading OFP.");
+        }
+
+        if (v1Resp.status === 401 || v1Resp.status === 403) {
+            const offlineData = await safeGetOffline();
+            if (offlineData) return offlineData;
+            throw new Error("Skyplan authentication rejected (HTTP " + v1Resp.status + "). Please re-login.");
         }
 
         if (v1Resp.status === 422) {
@@ -8052,121 +8373,231 @@ function getDepartureICAO(routeStr) {
         }
 
         if (!v1Resp.ok) {
-            const offlineData = await getPdfFromOfflineCache(flightId, flightNum, dateStr);
+            const offlineData = await safeGetOffline();
             if (offlineData) return offlineData;
-            throw new Error(`Skyplan error (HTTP ${v1Resp.status})`);
+            throw new Error(`Skyplan server error (HTTP ${v1Resp.status})`);
         }
 
-        const v1Data = await v1Resp.json();
-        const rawPayload = v1Data.FileContent || v1Data.File || v1Data.fileContent || v1Data.file;
+        let rawPayload = null;
+        const contentType = v1Resp.headers.get('content-type') || '';
+
+        if (contentType.includes('application/json')) {
+            const v1Data = await v1Resp.json();
+            rawPayload = v1Data.FileContent || v1Data.File || v1Data.fileContent || v1Data.file;
+        } else {
+            // Direct binary response fallback
+            rawPayload = await v1Resp.arrayBuffer();
+        }
 
         if (!rawPayload) {
             throw new Error("No OFP document content returned by Skyplan.");
         }
 
-        // Decompress ZIP or parse raw PDF
-        const pdfBytes = await extractPdfFromZipOrRaw(rawPayload);
-        if (!pdfBytes || pdfBytes.length < 500) {
-            throw new Error("Failed to extract valid PDF from Skyplan response.");
+        // 3. Decompress ZIP or parse raw PDF
+        if (typeof extractPdfFromZipOrRaw !== 'function') {
+            throw new Error("PDF decompression utility (extractPdfFromZipOrRaw) is missing.");
         }
 
-        // Save PDF directly to EFB_PDF_DB for offline access
-        await savePdfToOfflineCache(flightId, flightNum, dateStr, pdfBytes, isFinalizedOnServer);
+        const pdfBytes = await extractPdfFromZipOrRaw(rawPayload);
+        const byteLength = pdfBytes ? (pdfBytes.byteLength || pdfBytes.length || 0) : 0;
 
-        return { pdfBytes, isFinalized: isFinalizedOnServer, isServerFilled: false };
+        if (!pdfBytes || byteLength < 500) {
+            throw new Error("Failed to extract valid PDF from Skyplan response (document corrupted or empty).");
+        }
+
+        // 4. Save to offline cache (non-blocking, non-fatal)
+        if (typeof savePdfToOfflineCache === 'function') {
+            try {
+                await savePdfToOfflineCache(flightId, flightNum, dateStr, pdfBytes, isFinalizedOnServer);
+            } catch (cacheErr) {
+                console.warn("[Offline Cache Write Warning]", cacheErr);
+            }
+        }
+
+        return { 
+            pdfBytes, 
+            isFinalized: isFinalizedOnServer, 
+            isServerFilled: isFinalizedOnServer,
+            isCached: false 
+        };
     }
 
     function promptForTokenModal() {
-        if (tokenModalPromise) return tokenModalPromise;
+        if (window._tokenModalPromise) return window._tokenModalPromise;
 
-        tokenModalPromise = new Promise((resolve) => {
+        window._tokenModalPromise = new Promise(async (resolve) => {
+            let isResolved = false;
+
+            const finish = (resultToken) => {
+                if (isResolved) return;
+                isResolved = true;
+                window._tokenModalPromise = null;
+                resolve(resultToken);
+            };
+
+            const cleanToken = (input) => {
+                if (!input || typeof input !== 'string') return null;
+                let t = input.trim().replace(/^Bearer\s+/i, '').replace(/^"+|"+$/g, '').trim();
+                return (t === 'null' || t === 'undefined' || t === '') ? null : t;
+            };
+
             const bodyHTML = `
                 <div style="display: flex; flex-direction: column; gap: 10px;">
                     <label style="font-size: 12px; font-weight: 600; color: var(--dim);">Paste New Skyplan Access Token</label>
                     <textarea id="modal-skyplan-token" placeholder='eyJhbGciOi...' 
-                        style="width: 100%; height: 120px; padding: 10px; border-radius: 8px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 13px; font-family: monospace; resize: vertical; word-break: break-all; outline: none;"></textarea>
+                        style="width: 100%; height: 120px; padding: 10px; border-radius: 8px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 13px; font-family: monospace; resize: vertical; word-break: break-all; outline: none; box-sizing: border-box;"></textarea>
                 </div>
             `;
 
-            const finish = (resultToken) => {
-                tokenModalPromise = null;
-                resolve(resultToken);
-            };
-
             if (typeof createModal === 'function') {
-                createModal({
-                    title: 'Skyplan Token Expired',
-                    icon: '🔑',
-                    type: 'info',
-                    confirmText: 'Save Token',
-                    cancelText: 'Disregard',
-                    centered: true,
-                    compact: true,
-                    maxWidth: '500px',
-                    bodyHTML: bodyHTML,
-                    onConfirm: async () => {
-                        const inputElem = document.getElementById('modal-skyplan-token');
-                        let rawToken = inputElem ? inputElem.value.trim() : '';
+                try {
+                    const modalResult = await createModal({
+                        title: 'Skyplan Token Expired',
+                        icon: '🔑',
+                        type: 'info',
+                        confirmText: 'Save Token',
+                        cancelText: 'Disregard',
+                        centered: true,
+                        compact: true,
+                        maxWidth: '500px',
+                        bodyHTML: bodyHTML,
+                        onConfirm: () => {
+                            const inputElem = document.getElementById('modal-skyplan-token');
+                            const rawToken = cleanToken(inputElem ? inputElem.value : '');
 
-                        // Automatically strip double quotes from beginning/end
-                        rawToken = rawToken.replace(/^"+|"+$/g, '').trim();
+                            if (rawToken) {
+                                try {
+                                    localStorage.setItem('skyplan_token', rawToken);
+                                } catch (e) {
+                                    console.warn("Could not persist skyplan token:", e);
+                                }
 
-                        if (rawToken) {
-                            localStorage.setItem('skyplan_token', rawToken);
-                            const settingInput = document.getElementById('skyplan_token');
-                            if (settingInput) settingInput.value = rawToken;
-                            if (typeof showToast === 'function') showToast('Skyplan token updated!', 'success');
-                            finish(rawToken);
-                        } else {
-                            finish(null);
-                        }
-                    },
-                    onCancel: () => {
+                                const settingInput = document.getElementById('skyplan_token');
+                                if (settingInput) settingInput.value = rawToken;
+
+                                if (typeof showToast === 'function') showToast('Skyplan token updated!', 'success');
+                                finish(rawToken);
+                            } else {
+                                if (typeof showToast === 'function') showToast('No valid token provided', 'warning');
+                                finish(null);
+                            }
+                        },
+                        onCancel: () => finish(null)
+                    });
+
+                    // Handle promise-resolving modal architectures
+                    if (modalResult === false) {
                         finish(null);
                     }
-                });
+                } catch (err) {
+                    console.error("Modal execution failed:", err);
+                    finish(null);
+                }
             } else {
+                // Native fallback prompt
                 let rawToken = prompt("Skyplan Access Token expired. Please paste new token:");
-                if (rawToken) {
-                    rawToken = rawToken.trim().replace(/^"+|"+$/g, '').trim();
-                    localStorage.setItem('skyplan_token', rawToken);
-                    finish(rawToken);
+                const cleaned = cleanToken(rawToken);
+                if (cleaned) {
+                    try {
+                        localStorage.setItem('skyplan_token', cleaned);
+                    } catch (e) {}
+                    finish(cleaned);
                 } else {
                     finish(null);
                 }
             }
+
+            // Safety fallback: auto-resolve after 5 minutes if modal is abandoned in DOM
+            setTimeout(() => finish(null), 300000);
         });
 
-        return tokenModalPromise;
+        return window._tokenModalPromise;
     }
 
     window.getValidSkyplanToken = async function() {
-        let token = localStorage.getItem('skyplan_token');
+        // 1. Concurrent Request De-duplication Lock
+        if (window._skyplanTokenPromise) {
+            return await window._skyplanTokenPromise;
+        }
+
+        const safePromptModal = async () => {
+            if (typeof promptForTokenModal === 'function') {
+                try {
+                    window._skyplanTokenPromise = promptForTokenModal();
+                    const newToken = await window._skyplanTokenPromise;
+                    return newToken ? String(newToken).trim().replace(/^Bearer\s+/i, '').replace(/^"+|"+$/g, '').trim() : null;
+                } finally {
+                    window._skyplanTokenPromise = null;
+                }
+            }
+            console.warn("promptForTokenModal function is missing.");
+            return null;
+        };
+
+        // Helper: Safely parse JWT payload even if decodeJWT utility is missing
+        const parseJwt = (t) => {
+            if (typeof decodeJWT === 'function') {
+                try {
+                    const res = decodeJWT(t);
+                    if (res) return res;
+                } catch (e) { /* fallback to manual decode */ }
+            }
+            try {
+                const parts = t.split('.');
+                if (parts.length !== 3) return null;
+                const base64Url = parts[1];
+                const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+                const jsonPayload = decodeURIComponent(
+                    atob(base64)
+                        .split('')
+                        .map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+                        .join('')
+                );
+                return JSON.parse(jsonPayload);
+            } catch (e) {
+                return null;
+            }
+        };
+
+        // 2. Retrieve & Clean Local Storage Token
+        let token = null;
+        try {
+            token = localStorage.getItem('skyplan_token');
+        } catch (e) {
+            console.warn("localStorage access restricted:", e);
+        }
+
         if (token) {
-            token = token.trim().replace(/^"+|"+$/g, '').trim();
-            localStorage.setItem('skyplan_token', token);
+            token = token.trim().replace(/^Bearer\s+/i, '').replace(/^"+|"+$/g, '').trim();
+            if (token === 'null' || token === 'undefined' || token === '') {
+                token = null;
+            } else {
+                try {
+                    localStorage.setItem('skyplan_token', token);
+                } catch (e) {}
+            }
         }
 
-        // 1. Missing Token -> Open Modal directly
+        // 3. Missing Token -> Request via modal
         if (!token) {
-            return await promptForTokenModal();
+            return await safePromptModal();
         }
 
-        // 2. Invalid JWT Format -> Open Modal directly
-        const decoded = typeof decodeJWT === 'function' ? decodeJWT(token) : null;
+        // 4. Validate Structure
+        const decoded = parseJwt(token);
         if (!decoded || typeof decoded.exp !== 'number') {
-            return await promptForTokenModal();
+            console.warn("Malformed JWT token found in storage.");
+            return await safePromptModal();
         }
 
-        // 3. Check Expiration (with 5-minute buffer)
+        // 5. Check Expiration (with 5-minute safety buffer)
         const now = Math.floor(Date.now() / 1000);
         if (decoded.exp <= now + 300) {
-            console.warn("Skyplan token expired. Requesting new token...");
-            // Bypasses fetch() to avoid ERR_NAME_NOT_RESOLVED browser console noise
-            return await promptForTokenModal();
+            console.warn("Skyplan token expired or expiring within 5 minutes.");
+            return await safePromptModal();
         }
 
-        // 4. Token is valid -> Return token immediately
+        // 6. Token is valid
         return token;
     };
 
@@ -8177,6 +8608,26 @@ function getDepartureICAO(routeStr) {
 
         const cacheKey = 'assigned_flights_cache';
         const cacheTimeKey = 'assigned_flights_cache_time';
+
+        const formatDateLocal = (date) => {
+            const y = date.getFullYear();
+            const m = String(date.getMonth() + 1).padStart(2, '0');
+            const d = String(date.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        };
+
+        const escapeQuotes = (str) => String(str || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+
+        const getCachedFlights = () => {
+            try {
+                const raw = localStorage.getItem(cacheKey);
+                const rawTime = localStorage.getItem(cacheTimeKey) || '';
+                const flights = raw ? JSON.parse(raw) : null;
+                return { flights: Array.isArray(flights) ? flights : null, lastSyncTime: rawTime };
+            } catch (e) {
+                return { flights: null, lastSyncTime: '' };
+            }
+        };
 
         const renderTable = async (flights, isCached = false, lastSyncTime = '') => {
             if (badgeEl) {
@@ -8193,11 +8644,8 @@ function getDepartureICAO(routeStr) {
                 return;
             }
 
-            // Fetch local active & finalized OFPs from IndexedDB/cache
             const cachedOFPs = typeof getCachedOFPs === 'function' ? await getCachedOFPs(true) : [];
-
-            const now = new Date();
-            const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+            const todayStr = formatDateLocal(new Date());
 
             let html = `
                 <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 14px;">
@@ -8217,60 +8665,83 @@ function getDepartureICAO(routeStr) {
             `;
 
             flights.forEach(f => {
-                const dateStr = f.StdLt ? f.StdLt.split('T')[0] : 'Unknown';
-                const flightNum = `${f.CarrierCode}${f.FlightNumber}`;
-                const routing = `${f.DepartureStationIcaoCode || f.DepartureStationCode} ➔ ${f.ArrivalStationIcaoCode || f.ArrivalStationCode}`;
+                if (!f) return;
+
+                const dateStr = f.StdLt ? String(f.StdLt).split('T')[0] : (f.Date ? String(f.Date).split('T')[0] : 'Unknown');
+                const carrier = (f.CarrierCode || '').trim();
+                const fltNo = (f.FlightNumber || '').trim();
+                const flightNum = fltNo.startsWith(carrier) ? fltNo : `${carrier}${fltNo}`;
                 
-                const stdStr = f.StdLt ? f.StdLt.split('T')[1].substring(0, 5) : '--:--';
-                const staStr = f.StaLt ? f.StaLt.split('T')[1].substring(0, 5) : '--:--';
+                const depStn = f.DepartureStationIcaoCode || f.DepartureStationCode || 'XXXX';
+                const arrStn = f.ArrivalStationIcaoCode || f.ArrivalStationCode || 'XXXX';
+                const routing = `${depStn} ➔ ${arrStn}`;
                 
-                const aircraft = f.RegistrationNumber || f.AircraftDescription || 'TBA';
+                const stdStr = f.StdLt && f.StdLt.includes('T') ? f.StdLt.split('T')[1].substring(0, 5) : (f.Std || '--:--');
+                const staStr = f.StaLt && f.StaLt.includes('T') ? f.StaLt.split('T')[1].substring(0, 5) : (f.Sta || '--:--');
+                
+                const aircraft = (f.RegistrationNumber || f.AircraftDescription || 'TBA').trim();
 
                 // Calculate Block Time
                 let blockTime = '--:--';
-                if (f.DurationMinutes) {
-                    const hrs = Math.floor(f.DurationMinutes / 60);
-                    const mins = f.DurationMinutes % 60;
-                    blockTime = `${hrs}h ${mins.toString().padStart(2, '0')}m`;
+                const durationMins = Number(f.DurationMinutes);
+                if (!isNaN(durationMins) && durationMins > 0) {
+                    const hrs = Math.floor(durationMins / 60);
+                    const mins = durationMins % 60;
+                    blockTime = `${hrs}h ${String(mins).padStart(2, '0')}m`;
                 } else if (f.Std && f.Sta) {
                     const diffMs = new Date(f.Sta) - new Date(f.Std);
                     if (diffMs > 0) {
                         const hrs = Math.floor(diffMs / 3600000);
                         const mins = Math.floor((diffMs % 3600000) / 60000);
-                        blockTime = `${hrs}h ${mins.toString().padStart(2, '0')}m`;
+                        blockTime = `${hrs}h ${String(mins).padStart(2, '0')}m`;
                     }
                 }
 
                 // Detect finalization state
                 const isFinalized = typeof isFlightFinalized === 'function' ? isFlightFinalized(f, cachedOFPs) : false;
-
-                // Row styling for current date (uses --success color)
                 const isToday = (dateStr === todayStr);
                 const todayRowHighlight = isToday ? 'border-left: 4px solid var(--success); background: rgba(50, 215, 75, 0.08);' : '';
 
-                // ── UNIFORM BUTTON & BADGE STYLING ──
                 const btnBaseStyle = `height: 30px; padding: 0 12px; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border-radius: 6px; box-sizing: border-box; white-space: nowrap; transition: all 0.2s; cursor: pointer;`;
 
-                const actionHtml = `
-                    <div style="display: flex; gap: 6px; justify-content: flex-end; align-items: center;">
-                        <button onclick="previewOFPFromSkyplan('${f.ID}', '${flightNum}', '${dateStr}', '${f.RegistrationNumber || ''}')" 
-                                style="${btnBaseStyle} background: var(--input); color: var(--text); border: 1px solid var(--border);">
-                            Preview / Activate
-                        </button>
-                    </div>
-                `;
+                const flightId = f.ID || f.id || f.FlightID || f.FlightId || '';
+                const safeId = escapeQuotes(flightId);
+                const safeFlight = escapeQuotes(flightNum);
+                const safeDate = escapeQuotes(dateStr);
+                const safeReg = escapeQuotes(f.RegistrationNumber || '');
+
+                const actionHtml = isFinalized 
+                    ? `
+                        <div style="display: flex; gap: 6px; justify-content: flex-end; align-items: center;">
+                            <span style="color: var(--success, #32d74b); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; gap: 3px;">
+                                ✔ Finalized
+                            </span>
+                            <button onclick="previewOFPFromSkyplan('${safeId}', '${safeFlight}', '${safeDate}', '${safeReg}')" 
+                                    style="${btnBaseStyle} background: var(--input); color: var(--text); border: 1px solid var(--border);">
+                                View
+                            </button>
+                        </div>
+                    `
+                    : `
+                        <div style="display: flex; gap: 6px; justify-content: flex-end; align-items: center;">
+                            <button onclick="previewOFPFromSkyplan('${safeId}', '${safeFlight}', '${safeDate}', '${safeReg}')" 
+                                    style="${btnBaseStyle} background: var(--input); color: var(--text); border: 1px solid var(--border);">
+                                Preview / Activate
+                            </button>
+                        </div>
+                    `;
 
                 const aircraftClickable = (aircraft !== 'TBA' && aircraft !== '-')
-                    ? `<span onclick="navigateToADDTab('${aircraft}')" style="color: var(--accent); text-decoration: underline; cursor: pointer; font-weight: 600;">${aircraft}</span>`
+                    ? `<span onclick="if(typeof navigateToADDTab === 'function') navigateToADDTab('${escapeQuotes(aircraft)}')" style="color: var(--accent); text-decoration: underline; cursor: pointer; font-weight: 600;">${aircraft}</span>`
                     : `<span style="color: var(--dim);">${aircraft}</span>`;
 
                 html += `
                     <tr class="assigned-flight-row" style="${todayRowHighlight}">
                         <td style="padding: 14px 12px; ${isToday ? 'font-weight: bold; color: var(--success);' : 'color: var(--text);'}">${dateStr} ${isToday ? '★' : ''}</td>
-                        <td class="assigned-flight" style="padding: 14px 12px;">${flightNum}</td>
+                        <td class="assigned-flight" style="padding: 14px 12px; font-weight: 600;">${flightNum}</td>
                         <td style="padding: 14px 12px; color: var(--text); letter-spacing: 0.5px;">${routing}</td>
                         <td class="assigned-time" style="padding: 14px 12px; color: var(--text);">${stdStr}</td>
-                        <td class="assigned-sta" style="padding: 14px 12px;">${staStr}</td>
+                        <td class="assigned-sta" style="padding: 14px 12px; color: var(--text);">${staStr}</td>
                         <td class="assigned-block" style="padding: 14px 12px;">${blockTime}</td>
                         <td class="assigned-reg" style="padding: 14px 12px;">${aircraftClickable}</td>
                         <td style="padding: 10px 12px; text-align: right;">${actionHtml}</td>
@@ -8284,34 +8755,26 @@ function getDepartureICAO(routeStr) {
             if (typeof filterAssignedFlightsTable === 'function') filterAssignedFlightsTable();
         };
 
-        const getCachedFlights = () => {
-            try {
-                const raw = localStorage.getItem(cacheKey);
-                const rawTime = localStorage.getItem(cacheTimeKey) || '';
-                const flights = raw ? JSON.parse(raw) : null;
-                return { flights, lastSyncTime: rawTime };
-            } catch (e) {
-                return { flights: null, lastSyncTime: '' };
-            }
-        };
-
-        if (!navigator.onLine) {
+        // Offline mode early exit (unless forcing online sync)
+        if (!navigator.onLine && !forceOnlineSync) {
             const { flights, lastSyncTime } = getCachedFlights();
             if (flights && flights.length > 0) {
                 await renderTable(flights, true, lastSyncTime);
                 return;
             } else {
+                if (badgeEl) badgeEl.style.display = 'none';
                 container.innerHTML = '<div style="color: var(--error); text-align: center; padding: 40px; font-family: sans-serif;">⚡ Offline: No cached flights available. Please connect online to sync roster.</div>';
                 return;
             }
         }
 
-        const token = await getValidSkyplanToken().catch(() => null);
+        const token = typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken().catch(() => null) : null;
         if (!token) {
             const { flights, lastSyncTime } = getCachedFlights();
             if (flights && flights.length > 0) {
                 await renderTable(flights, true, lastSyncTime);
             } else {
+                if (badgeEl) badgeEl.style.display = 'none';
                 container.innerHTML = '<div style="color: var(--error); text-align: center; padding: 40px; font-family: sans-serif;">⚠️ No Skyplan token found. Please add it in Settings.</div>';
             }
             return;
@@ -8330,8 +8793,8 @@ function getDepartureICAO(routeStr) {
             const toDate = new Date(today);
             toDate.setDate(today.getDate() + 3);
 
-            fromStr = fromDate.toISOString().slice(0, 10);
-            toStr = toDate.toISOString().slice(0, 10);
+            fromStr = formatDateLocal(fromDate);
+            toStr = formatDateLocal(toDate);
 
             if (fromInput) fromInput.value = fromStr;
             if (toInput) toInput.value = toStr;
@@ -8339,9 +8802,7 @@ function getDepartureICAO(routeStr) {
 
         container.innerHTML = `
             <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 60px 20px; gap: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; margin: 10px 0;">
-                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="animation: efbSpin 0.9s linear infinite;">
-                    <path d="M21 12a9 9 0 1 1-6.219-8.56"></path>
-                </svg>
+                <div style="width: 32px; height: 32px; border: 3px solid rgba(255,255,255,0.15); border-top-color: var(--accent, #007aff); border-radius: 50%; animation: efbSpin 0.9s linear infinite;"></div>
                 <div style="font-size: 14px; font-weight: 700; color: var(--text); letter-spacing: 0.3px;">Syncing roster with Skyplan...</div>
                 <div style="font-size: 12px; color: var(--dim);">Fetching latest flight schedules and status</div>
                 <style>
@@ -8352,25 +8813,30 @@ function getDepartureICAO(routeStr) {
 
         try {
             let employeeId = null;
-            try {
-                const employee = decodeJWT(token);
-                employeeId = employee.employeeid;
-            } catch (e) {
-                console.warn('Failed to decode JWT for employee ID.');
+            if (typeof decodeJWT === 'function') {
+                try {
+                    const employee = decodeJWT(token) || {};
+                    employeeId = employee.employeeid || employee.EmployeeID || employee.employeeId || 
+                                employee.nameid || employee.sub || 
+                                employee['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier'];
+                } catch (e) {
+                    console.warn('Failed to decode JWT for employee ID:', e);
+                }
             }
 
             if (!employeeId) {
                 const { flights, lastSyncTime } = getCachedFlights();
-                if (flights) {
+                if (flights && flights.length > 0) {
                     await renderTable(flights, true, lastSyncTime);
                 } else {
-                    container.innerHTML = '<div style="color: var(--error); text-align: center; padding: 40px; font-family: sans-serif;">⚠️ Could not find Employee ID in your token.</div>';
+                    if (badgeEl) badgeEl.style.display = 'none';
+                    container.innerHTML = '<div style="color: var(--error); text-align: center; padding: 40px; font-family: sans-serif;">⚠️ Could not resolve Employee ID from token.</div>';
                 }
                 return;
             }
 
             const payload = {
-                EmployeeID: employeeId,
+                EmployeeID: String(employeeId),
                 From: fromStr,
                 To: toStr
             };
@@ -8395,10 +8861,16 @@ function getDepartureICAO(routeStr) {
             }
 
             const data = await resp.json();
-            let flights = data.Flights || [];
+            let flights = Array.isArray(data.Flights) ? data.Flights : [];
 
-            flights = flights.filter(f => ['KC', 'AYN', 'FS'].includes(f.CarrierCode));
-            flights.sort((a, b) => new Date(a.StdLt) - new Date(b.StdLt));
+            const allowedCarriers = ['KC', 'KZR', 'AYN', 'FS'];
+            flights = flights.filter(f => f && allowedCarriers.includes(String(f.CarrierCode || '').trim().toUpperCase()));
+            
+            flights.sort((a, b) => {
+                const tA = new Date(a.StdLt || a.Std || 0).getTime();
+                const tB = new Date(b.StdLt || b.Std || 0).getTime();
+                return tA - tB;
+            });
 
             const syncTimeString = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             try {
@@ -8409,11 +8881,17 @@ function getDepartureICAO(routeStr) {
             }
 
             await renderTable(flights, false);
-            // ── TRIGGER BACKGROUND OFP PRE-CACHING ──
-            // Automatically stores all OFP PDFs into EFB_PDF_DB so preview works offline
-            setTimeout(() => {
-                preloadAssignedOFPs(flights, token);
-            }, 500);
+
+            // Background OFP caching
+            if (typeof preloadAssignedOFPs === 'function') {
+                setTimeout(() => {
+                    try {
+                        preloadAssignedOFPs(flights, token);
+                    } catch (preErr) {
+                        console.warn("Background preloading failed:", preErr);
+                    }
+                }, 500);
+            }
 
         } catch (e) {
             console.error("Schedule fetch failed:", e);
@@ -8421,91 +8899,191 @@ function getDepartureICAO(routeStr) {
             if (flights && flights.length > 0) {
                 await renderTable(flights, true, lastSyncTime);
             } else {
+                if (badgeEl) badgeEl.style.display = 'none';
                 container.innerHTML = `<div style="color: var(--error); text-align: center; padding: 40px; font-family: sans-serif;">Error: ${e.message}</div>`;
             }
         }
     };
 
     function isFlightFinalized(f, cachedOFPs = []) {
-        if (!f) return false;
-        const flightIdStr = String(f.ID || f.id || f.FlightID || f.FlightId || '');
+        if (!f || typeof f !== 'object') return false;
 
+        // Safe array guarantee
+        const ofpList = Array.isArray(cachedOFPs) ? cachedOFPs : [];
+
+        const flightIdStr = String(
+            f.ID || f.id || f.FlightID || f.FlightId || f.flightId || f.externalFlightId || ''
+        ).trim();
+
+        // 1. Check local storage persistent flags
         if (flightIdStr && localStorage.getItem(`skyplan_finalized_${flightIdStr}`) === 'true') {
             return true;
         }
 
-        // Direct inspection of server object properties
-        if (f['Filled Document'] || f.FilledDocument || f.isFinalized || f.IsFinalized || f.HasFilledDocument) {
+        // Helper to evaluate truthy/falsy booleans & boolean strings safely
+        const isTruthyFlag = val => {
+            if (typeof val === 'boolean') return val;
+            if (typeof val === 'string') {
+                const s = val.trim().toLowerCase();
+                return s === 'true' || s === '1';
+            }
+            if (typeof val === 'number') return val === 1;
+            return Boolean(val);
+        };
+
+        // 2. Direct inspection of server payload flags
+        const serverFinalized = 
+            f['Filled Document'] || f.FilledDocument || f.filledDocument ||
+            f.isFinalized || f.IsFinalized || f.is_finalized ||
+            f.HasFilledDocument || f.hasFilledDocument;
+
+        if (serverFinalized && isTruthyFlag(serverFinalized)) {
             return true;
         }
 
-        const fDigits = String(f.FlightNumber || f.flightNumber || '').replace(/[^0-9]/g, '').replace(/^0+/, '');
-        const fDateStr = String(f.StdLt || f.Std || f.Date || f.flightDate || '').split('T')[0].replace(/[-/]/g, '');
+        // Helper to normalize dates to standard YYYY-MM-DD
+        const normalizeDateStr = raw => {
+            if (!raw) return '';
+            const s = String(raw).split('T')[0].trim();
+            const parts = s.split(/[-/.]/);
+            if (parts.length === 3) {
+                if (parts[0].length === 4) {
+                    // YYYY-MM-DD
+                    return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+                } else if (parts[2].length === 4) {
+                    // DD-MM-YYYY
+                    return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+                }
+            }
+            const d = new Date(s);
+            if (!isNaN(d.getTime())) {
+                const y = d.getFullYear();
+                const m = String(d.getMonth() + 1).padStart(2, '0');
+                const day = String(d.getDate()).padStart(2, '0');
+                return `${y}-${m}-${day}`;
+            }
+            return s.replace(/[^0-9]/g, '');
+        };
 
-        const localMatch = cachedOFPs.find(o => {
-            if (!o) return false;
-            const oExtId = String(o.externalFlightId || o.flightId || o.skyplanFlightId || o.extId || '');
-            if (flightIdStr && oExtId && flightIdStr === oExtId) return o.finalized === true;
+        // Helper to extract clean numeric digits for flight number comparison
+        const extractDigits = num => {
+            const d = String(num || '').replace(/\D/g, '');
+            return d ? String(parseInt(d, 10)) : '';
+        };
 
-            const oDigits = String(o.flightNumber || o.flight || '').replace(/[^0-9]/g, '').replace(/^0+/, '');
-            const oDateStr = String(o.flightDate || o.date || '').replace(/[-/]/g, '');
+        const fDigits = extractDigits(f.FlightNumber || f.flightNumber || f.flt || f.flight || '');
+        const fDateStr = normalizeDateStr(f.StdLt || f.Std || f.std || f.Date || f.date || f.flightDate || f.StdUtc || '');
 
-            return (fDigits && oDigits && fDigits === oDigits && fDateStr && oDateStr && fDateStr === oDateStr && o.finalized === true);
+        // 3. Inspect cached local OFP records
+        const localMatch = ofpList.find(o => {
+            if (!o || typeof o !== 'object') return false;
+
+            const isRecordFinalized = 
+                isTruthyFlag(o.finalized) || 
+                isTruthyFlag(o.isFinalized) || 
+                Boolean(o.finalizedAt);
+
+            if (!isRecordFinalized) return false;
+
+            // Exact ID matching
+            const oExtId = String(o.externalFlightId || o.flightId || o.skyplanFlightId || o.extId || o.id || '').trim();
+            if (flightIdStr && oExtId && flightIdStr === oExtId) {
+                return true;
+            }
+
+            // Fuzzy match on Flight Number and Normalized Date
+            const oDigits = extractDigits(o.flightNumber || o.flight || o['j-flt'] || '');
+            const oDateStr = normalizeDateStr(o.flightDate || o.date || o['j-date'] || '');
+
+            return Boolean(fDigits && oDigits && fDigits === oDigits && fDateStr && oDateStr && fDateStr === oDateStr);
         });
 
         return Boolean(localMatch);
     }
 
-    async function fetchCrewInfo(flightId, token) {
+    async function fetchCrewInfo(flightId, token = null) {
+        if (!flightId) {
+            console.warn('[Crew Fetch] Aborted: Missing flightId.');
+            return null;
+        }
+
         try {
+            // Auto-resolve token if not passed directly
+            const authToken = token || (typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken().catch(() => null) : null);
+            if (!authToken) {
+                throw new Error("Authentication token is missing or expired.");
+            }
+
             const resp = await fetch('https://kcskyplanapi.airastana.com/api/v1/flights-crew-members', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
+                    'Authorization': `Bearer ${authToken}`
                 },
                 body: JSON.stringify({ FlightIDs: [flightId] })
             });
 
-            if (!resp.ok) throw new Error(`Status ${resp.status}`);
-
-            const data = await resp.json();
-            const flightData = data.FlightsCrewMembers?.[0];
-
-            if (!flightData || !Array.isArray(flightData.CrewMembers)) {
-                window.crewData = [];
-                if (typeof updateCrewDatalists === 'function') updateCrewDatalists();
-                return null;
+            if (!resp.ok) {
+                throw new Error(`Server returned HTTP ${resp.status}`);
             }
 
-            const extractEmpId = m => m.EmployeeID || m.EmployeeId || m.StaffNo || m.StaffNumber || m.Code || m.Id || '';
+            const data = await resp.json();
+            const flightList = Array.isArray(data.FlightsCrewMembers) ? data.FlightsCrewMembers : [];
+            
+            // Find matching flight entry or fallback to first element
+            const flightData = flightList.find(f => String(f.FlightID || f.flightId || f.FlightId) === String(flightId)) || flightList[0];
 
-            const members = flightData.CrewMembers;
-            const flightDeckPositions = ['CP', 'FO', 'P1', 'P2', 'SO'];
-            const flightDeck = members.filter(m => flightDeckPositions.includes(m.Position));
-            const cabinCrew = members.filter(m => !flightDeckPositions.includes(m.Position));
+            if (!flightData || !Array.isArray(flightData.CrewMembers) || flightData.CrewMembers.length === 0) {
+                window.crewData = [];
+                if (typeof updateCrewDatalists === 'function') updateCrewDatalists();
+                return { crewData: [] };
+            }
+
+            const extractEmpId = m => String(
+                m.EmployeeID || m.EmployeeId || m.employeeId || 
+                m.StaffNo || m.StaffNumber || m.staffNo || 
+                m.Code || m.code || m.Id || m.id || ''
+            ).trim();
+
+            const flightDeckPositions = ['CP', 'CAPT', 'PIC', 'P1', 'FO', 'SIC', 'P2', 'SO'];
+            
+            const rawMembers = flightData.CrewMembers;
+            const flightDeck = [];
+            const cabinCrew = [];
+
+            rawMembers.forEach(m => {
+                if (!m || typeof m !== 'object') return;
+                const pos = String(m.Position || m.position || m.Rank || '').trim().toUpperCase();
+                if (flightDeckPositions.includes(pos)) {
+                    flightDeck.push(m);
+                } else {
+                    cabinCrew.push(m);
+                }
+            });
 
             const formattedCrew = [...flightDeck, ...cabinCrew].map(m => ({
                 EmployeeID: extractEmpId(m),
-                FirstName: m.FirstName || '',
-                LastName: m.LastName || '',
-                Position: m.Position || ''
-            }));
+                FirstName: String(m.FirstName || m.firstName || '').trim(),
+                LastName: String(m.LastName || m.lastName || '').trim(),
+                Position: String(m.Position || m.position || '').trim().toUpperCase()
+            })).filter(m => m.FirstName || m.LastName || m.EmployeeID);
 
             // Cache in memory
             window.crewData = formattedCrew;
 
             // Permanent save to active flight storage
             try {
-                const activeId = localStorage.getItem('activeOFPId');
-                if (activeId && typeof saveOFPUserData === 'function') {
-                    await saveOFPUserData(Number(activeId), { crewData: formattedCrew });
+                const rawActiveId = localStorage.getItem('activeOFPId');
+                if (rawActiveId && typeof saveOFPUserData === 'function') {
+                    const numericId = Number(rawActiveId);
+                    const activeId = (!isNaN(numericId) && String(rawActiveId).trim() !== '') ? numericId : rawActiveId;
+                    await saveOFPUserData(activeId, { crewData: formattedCrew });
                 }
             } catch (storageErr) {
                 console.warn('[Crew Storage Warning]', storageErr);
             }
 
-            // ── TRIGGER UI DROPDOWN REFRESH ──
+            // Trigger UI dropdown refresh
             if (typeof updateCrewDatalists === 'function') {
                 updateCrewDatalists();
             }
@@ -8518,64 +9096,90 @@ function getDepartureICAO(routeStr) {
     }
 
     async function uploadOFPToSkyplan(pdfBytes, filename) {
+        if (!pdfBytes || (pdfBytes.byteLength === 0 && pdfBytes.size === 0)) {
+            throw new Error("Cannot upload OFP: PDF document data is empty.");
+        }
+
         let extId = window.currentExternalFlightId || localStorage.getItem('activeExternalFlightId');
         
-        // 1. Gather flight details from DOM or state
+        // 1. Gather flight details from DOM or state (including j-dest fallback)
         const fltRaw = (document.getElementById('j-flt')?.value || document.getElementById('view-flt')?.innerText || '').trim();
         const dateRaw = (document.getElementById('j-date')?.value || document.getElementById('view-date')?.innerText || '').trim();
         const depRaw = (document.getElementById('j-dep')?.value || document.getElementById('view-dep')?.innerText || '').trim();
-        const arrRaw = (document.getElementById('j-arr')?.value || document.getElementById('view-arr')?.innerText || '').trim();
+        const arrRaw = (document.getElementById('j-dest')?.value || document.getElementById('j-arr')?.value || document.getElementById('view-arr')?.innerText || '').trim();
 
+        // Safe external flight ID lookup
         if (!extId && fltRaw && dateRaw && depRaw && typeof fetchFlightIdFromRoster === 'function') {
-            extId = await fetchFlightIdFromRoster(dateRaw, fltRaw, depRaw);
-            if (extId) window.currentExternalFlightId = extId;
+            try {
+                extId = await fetchFlightIdFromRoster(dateRaw, fltRaw, depRaw);
+                if (extId) window.currentExternalFlightId = extId;
+            } catch (rosterErr) {
+                console.warn("Roster lookup for flight ID failed:", rosterErr);
+            }
         }
 
         if (!extId) {
-            throw new Error("Skyplan Flight ID missing. Please ensure the flight was synced from Skyplan roster.");
+            throw new Error("Skyplan Flight ID missing. Please ensure the flight was synced from the Skyplan roster.");
         }
 
         const token = typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken() : null;
         if (!token) {
-            throw new Error("Skyplan token missing or expired. Please log in again.");
+            throw new Error("Skyplan authentication token missing or expired. Please log in again.");
         }
 
-        // 2. Format Carrier & 4-Digit Zero-Padded Flight Number (e.g., KC979 -> KZR0979)
+        // 2. Format Carrier & 4-Digit Zero-Padded Flight Number (e.g., KC979 -> KZR0979, FS7123 -> AYN7123)
+        const fltUpper = fltRaw.toUpperCase();
         let carrier = 'KZR';
-        if (fltRaw.toUpperCase().startsWith('FS')) carrier = 'FS';
-        if (fltRaw.toUpperCase().startsWith('AYN')) carrier = 'AYN';
+        if (fltUpper.startsWith('FS') || fltUpper.startsWith('AYN')) {
+            carrier = 'AYN';
+        } else if (fltUpper.startsWith('KC') || fltUpper.startsWith('KZR')) {
+            carrier = 'KZR';
+        }
 
         const digitsOnly = fltRaw.replace(/\D/g, '');
         const paddedFltNum = digitsOnly ? digitsOnly.padStart(4, '0') : '0000';
         const formattedFlightCode = `${carrier}${paddedFltNum}`;
 
-        // 3. Format Date (YYYY-MM-DD)
+        // 3. Robust Date Formatting (YYYY-MM-DD) without timezone shifts
         let formattedDate = 'UnknownDate';
         if (dateRaw) {
-            const dateObj = new Date(dateRaw);
-            if (!isNaN(dateObj.getTime())) {
-                formattedDate = dateObj.toISOString().slice(0, 10);
+            const parts = dateRaw.split(/[-/.]/);
+            if (parts.length === 3) {
+                if (parts[0].length === 4) {
+                    // Format: YYYY-MM-DD
+                    formattedDate = `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+                } else if (parts[2].length === 4) {
+                    // Format: DD-MM-YYYY
+                    formattedDate = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+                }
             } else {
-                formattedDate = dateRaw.replace(/[/.]/g, '-');
+                const d = new Date(dateRaw);
+                if (!isNaN(d.getTime())) {
+                    const year = d.getFullYear();
+                    const month = String(d.getMonth() + 1).padStart(2, '0');
+                    const day = String(d.getDate()).padStart(2, '0');
+                    formattedDate = `${year}-${month}-${day}`;
+                }
             }
         }
 
         // 4. Format Routing (e.g., UACC-UARR)
-        const depIcao = depRaw.replace(/[^A-Z]/ig, '').toUpperCase() || 'XXXX';
-        const arrIcao = arrRaw.replace(/[^A-Z]/ig, '').toUpperCase() || 'XXXX';
+        const depIcao = depRaw.replace(/[^A-Za-z]/g, '').toUpperCase() || 'XXXX';
+        const arrIcao = arrRaw.replace(/[^A-Za-z]/g, '').toUpperCase() || 'XXXX';
         const routingStr = `${depIcao}-${arrIcao}`;
 
-        // 5. Extract OFP Request Number
-        const ofpReq = window.ofpRequestNumber || document.getElementById('j-ofp-req')?.value || '01';
+        // 5. Extract & Pad OFP Request Number (01, 02, etc.)
+        const rawReq = window.ofpRequestNumber || document.getElementById('j-ofp-req')?.value || '1';
+        const ofpReq = String(rawReq).replace(/\D/g, '').padStart(2, '0') || '01';
 
-        // 6. Build Official Skyplan Structured Filename
+        // 6. Build Skyplan Structured Filename
         // Structure: KZR0979_2026-08-04_UACC-UARR-01_450213_FILLED_1785845587087.pdf
         const skyplanCompliantFilename = `${formattedFlightCode}_${formattedDate}_${routingStr}-${ofpReq}_${extId}_FILLED_${Date.now()}.pdf`;
 
         console.log("[Skyplan Upload] Sending structured file:", skyplanCompliantFilename);
 
-        // 7. Prepare and send Multipart Request
-        const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+        // 7. Prepare and Send Multipart Request
+        const blob = (pdfBytes instanceof Blob) ? pdfBytes : new Blob([pdfBytes], { type: 'application/pdf' });
         const formData = new FormData();
         formData.append('file', blob, skyplanCompliantFilename);
 
@@ -8588,7 +9192,6 @@ function getDepartureICAO(routeStr) {
         });
 
         if (response.status === 204 || response.ok) {
-            // Mark flight as finalized in persistent local storage
             localStorage.setItem(`skyplan_finalized_${extId}`, 'true');
             return true;
         } else {
@@ -8598,94 +9201,287 @@ function getDepartureICAO(routeStr) {
     }
 
     window.importOFPFromSkyplan = async function(flightId, flightNum, dateStr, tailNumber) {
+        const safeToast = (msg, type = 'info') => {
+            if (typeof showToast === 'function') showToast(msg, type);
+            else if (type === 'error') alert(msg);
+        };
+
+        const closeLoadingModal = () => {
+            const modal = document.querySelector('.modal-overlay, .modal-backdrop, [role="dialog"]');
+            if (modal) modal.remove();
+        };
+
+        // 1. Display Persistent Loading Modal
+        if (typeof createModal === 'function') {
+            createModal({
+                title: 'Importing OFP',
+                message: `
+                    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px 0;">
+                        <div style="width: 38px; height: 38px; border: 3px solid rgba(255,255,255,0.15); border-top-color: var(--accent, #007aff); border-radius: 50%; animation: spinImport 0.8s linear infinite;"></div>
+                        <div style="font-size: 14px; font-weight: 600; color: var(--text, #ffffff); text-align: center;">
+                            Downloading & Analyzing OFP for <strong>${flightNum || 'Flight'}</strong>...
+                        </div>
+                    </div>
+                    <style>
+                        @keyframes spinImport { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+                    </style>
+                `,
+                compact: true,
+                cancelText: 'Cancel'
+            });
+
+            const confirmBtn = document.getElementById('modal-confirm');
+            if (confirmBtn) confirmBtn.style.display = 'none';
+
+            const cancelBtn = document.getElementById('modal-cancel');
+            if (cancelBtn) cancelBtn.onclick = () => closeLoadingModal();
+        }
+
         try {
-            if (typeof showToast === 'function') showToast("Loading..", "info");
+            let pdfBytes = null;
+            let isFinalized = false;
 
-            const token = await getValidSkyplanToken().catch(() => null);
-            const { pdfBytes, isFinalized } = await fetchSkyplanOFPBytes(flightId, token, flightNum, dateStr);
+            // Helper for reading local cache if offline or on network failure
+            const tryReadOffline = async () => {
+                if (typeof getPdfFromOfflineCache !== 'function') return null;
+                try {
+                    const cached = await getPdfFromOfflineCache(flightId, flightNum, dateStr);
+                    if (cached && cached.pdfBytes && cached.pdfBytes.byteLength > 0) {
+                        return {
+                            pdfBytes: cached.pdfBytes,
+                            isFinalized: Boolean(cached.isFinalized)
+                        };
+                    }
+                } catch (e) {
+                    console.warn("Offline cache read failed:", e);
+                }
+                return null;
+            };
 
-            const safeDate = dateStr ? dateStr.replace(/-/g, '') : 'UnknownDate';
-            const safeFlight = flightNum ? flightNum.replace(/\s+/g, '') : 'UnknownFlight';
+            // 2. Fetch Data (Network with Offline Fallback)
+            if (!navigator.onLine) {
+                const offlineData = await tryReadOffline();
+                if (offlineData) {
+                    pdfBytes = offlineData.pdfBytes;
+                    isFinalized = offlineData.isFinalized;
+                }
+            }
 
+            if (!pdfBytes) {
+                try {
+                    const token = typeof getValidSkyplanToken === 'function' 
+                        ? await getValidSkyplanToken().catch(() => null) 
+                        : null;
+
+                    if (typeof fetchSkyplanOFPBytes !== 'function') {
+                        throw new Error("Skyplan fetch service is unavailable.");
+                    }
+
+                    const result = await fetchSkyplanOFPBytes(flightId, token, flightNum, dateStr);
+                    if (result && result.pdfBytes && result.pdfBytes.byteLength > 0) {
+                        pdfBytes = result.pdfBytes;
+                        isFinalized = Boolean(result.isFinalized);
+                    } else {
+                        throw new Error("Empty OFP data returned from server.");
+                    }
+                } catch (netErr) {
+                    console.warn("Online fetch failed, checking offline cache fallback:", netErr);
+                    const offlineFallback = await tryReadOffline();
+                    if (offlineFallback) {
+                        pdfBytes = offlineFallback.pdfBytes;
+                        isFinalized = offlineFallback.isFinalized;
+                    } else {
+                        throw netErr;
+                    }
+                }
+            }
+
+            if (!pdfBytes || pdfBytes.byteLength < 500) {
+                throw new Error("Document data is missing or corrupted.");
+            }
+
+            const safeDate = dateStr ? String(dateStr).replace(/[-/.]/g, '') : 'UnknownDate';
+            const safeFlight = flightNum ? String(flightNum).replace(/\s+/g, '') : 'UnknownFlight';
+
+            // 3. Handle Already Finalized Flights
             if (isFinalized) {
+                closeLoadingModal();
                 localStorage.setItem(`skyplan_finalized_${flightId}`, 'true');
                 const blob = new Blob([pdfBytes], { type: 'application/pdf' });
                 const fileName = `${safeFlight}_${safeDate}_FINALIZED.pdf`;
                 
                 if (typeof downloadBlob === 'function') downloadBlob(blob, fileName);
-                if (typeof showToast === 'function') showToast("This OFP is finalized on Cloud.", "warning");
+                safeToast("This OFP is already finalized on Cloud.", "warning");
                 return;
             }
 
+            // 4. Parse & Analyze OFP
             const fileName = `${safeFlight}_${safeDate}_OFP.pdf`;
             const file = new File([pdfBytes], fileName, { type: 'application/pdf' });
 
-            if (typeof runAnalysis === 'function') {
-                // Run analysis (false = don't activate yet during initial parse)
-                const analysisResult = await runAnalysis(file, false);
-                
-                // Extract the generated IndexedDB ID for this OFP
-                const newId = (analysisResult && typeof analysisResult === 'object') 
-                    ? (analysisResult.id || analysisResult.recordId) 
-                    : localStorage.getItem('activeOFPId');
-
-                // ── CALL YOUR EXISTING ACTIVATE FUNCTION ──
-                if (newId && typeof window.activateOFP === 'function') {
-                    await window.activateOFP(Number(newId), true);
-                }
-
-                // ── AUTO-FETCH CREW MEMBERS ON ACTIVATION ──
-                if (typeof updateCrewDatalists === 'function') updateCrewDatalists();
-            } else {
-                alert("Error: Core PDF analyzer is missing.");
+            if (typeof runAnalysis !== 'function') {
+                throw new Error("Core PDF analyzer service (runAnalysis) is missing.");
             }
 
-            const aircraftReg = (tailNumber && tailNumber !== 'TBA') 
+            const analysisResult = await runAnalysis(file, false);
+            
+            // Resolve Target Record ID safely without forcing NaN on strings
+            let newId = (analysisResult && typeof analysisResult === 'object') 
+                ? (analysisResult.id ?? analysisResult.recordId) 
+                : localStorage.getItem('activeOFPId');
+
+            if (newId !== null && newId !== undefined) {
+                const numVal = Number(newId);
+                newId = (!isNaN(numVal) && String(newId).trim() !== '') ? numVal : newId;
+
+                if (typeof window.activateOFP === 'function') {
+                    await window.activateOFP(newId, true);
+                }
+            }
+
+            // 5. Post-Activation Sync (Crew & Defect Lists)
+            if (typeof updateCrewDatalists === 'function') updateCrewDatalists();
+
+            const aircraftReg = (tailNumber && tailNumber !== 'TBA' && tailNumber !== '-') 
                 ? tailNumber 
                 : (document.getElementById('view-reg')?.innerText || '').trim();
 
             if (aircraftReg && aircraftReg !== '-' && aircraftReg !== 'TBA' && typeof window.fetchAircraftDefects === 'function') {
-                window.fetchAircraftDefects(aircraftReg);
+                try {
+                    window.fetchAircraftDefects(aircraftReg);
+                } catch (e) {
+                    console.warn("Non-fatal defect sync error:", e);
+                }
             }
 
+            closeLoadingModal();
+            safeToast("OFP imported and activated successfully", "success");
+
         } catch (error) {
-            showToast("Failed to import OFP:", "error");
-            alert("Error syncing OFP: " + error.message);
+            closeLoadingModal();
+            console.error("OFP Import Error:", error);
+            safeToast(error.message || "Failed to import OFP", "error");
         }
     };
 
     window.previewOFPFromSkyplan = async function(flightId, flightNum, dateStr, tailNumber = '') {
-        try {
-            if (typeof showToast === 'function') showToast("Loading OFP", "info");
+        let pdfUrl = null;
 
+        const closeCurrentModal = () => {
+            const modal = document.querySelector('.modal-overlay, .modal-backdrop, [role="dialog"]');
+            if (modal) modal.remove();
+        };
+
+        const cleanupPdfUrl = () => {
+            if (pdfUrl) {
+                URL.revokeObjectURL(pdfUrl);
+                pdfUrl = null;
+            }
+        };
+
+        // 1. Show Persistent Loading Modal
+        if (typeof createModal === 'function') {
+            createModal({
+                title: `Loading OFP`,
+                message: `
+                    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px 0;">
+                        <div style="width: 38px; height: 38px; border: 3px solid rgba(255,255,255,0.15); border-top-color: var(--accent, #007aff); border-radius: 50%; animation: spinOFP 0.8s linear infinite;"></div>
+                        <div style="font-size: 14px; font-weight: 600; color: var(--text, #ffffff); text-align: center;">
+                            Fetching OFP for <strong>${flightNum || 'Flight'}</strong> (${dateStr || ''})...
+                        </div>
+                    </div>
+                    <style>
+                        @keyframes spinOFP { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+                    </style>
+                `,
+                compact: true,
+                cancelText: 'Cancel'
+            });
+
+            // Hide confirm button during loading
+            const confirmBtn = document.getElementById('modal-confirm');
+            if (confirmBtn) confirmBtn.style.display = 'none';
+
+            const cancelBtn = document.getElementById('modal-cancel');
+            if (cancelBtn) {
+                cancelBtn.onclick = () => {
+                    cleanupPdfUrl();
+                    closeCurrentModal();
+                };
+            }
+        }
+
+        try {
             let pdfBlob = null;
             let isFinalized = false;
             let isCached = false;
 
-            // 1. Try offline read directly from EFB_PDF_DB if device is offline
+            // Helper for offline DB read
+            const tryReadOfflineCache = async () => {
+                if (typeof getPdfFromOfflineCache !== 'function') return null;
+                try {
+                    const cached = await getPdfFromOfflineCache(flightId, flightNum, dateStr);
+                    if (cached && cached.pdfBytes && cached.pdfBytes.byteLength > 0) {
+                        return {
+                            blob: new Blob([cached.pdfBytes], { type: 'application/pdf' }),
+                            isFinalized: Boolean(cached.isFinalized),
+                            isCached: true
+                        };
+                    }
+                } catch (e) {
+                    console.warn("Offline cache read failed:", e);
+                }
+                return null;
+            };
+
+            // 2. Offline Mode Check
             if (!navigator.onLine) {
-                const cached = await getPdfFromOfflineCache(flightId, flightNum, dateStr);
-                if (cached && cached.pdfBytes) {
-                    pdfBlob = new Blob([cached.pdfBytes], { type: 'application/pdf' });
-                    isFinalized = cached.isFinalized;
+                const offlineResult = await tryReadOfflineCache();
+                if (offlineResult) {
+                    pdfBlob = offlineResult.blob;
+                    isFinalized = offlineResult.isFinalized;
                     isCached = true;
                 }
             }
 
-            // 2. Online or fallback: fetch from Skyplan (which updates EFB_PDF_DB)
+            // 3. Online Fetch with Automatic Offline Cache Fallback
             if (!pdfBlob) {
-                const token = await getValidSkyplanToken().catch(() => null);
-                const result = await fetchSkyplanOFPBytes(flightId, token, flightNum, dateStr);
-                isFinalized = result.isFinalized;
-                isCached = Boolean(result.isCached || !navigator.onLine);
-                pdfBlob = new Blob([result.pdfBytes], { type: 'application/pdf' });
+                try {
+                    const token = typeof getValidSkyplanToken === 'function' 
+                        ? await getValidSkyplanToken().catch(() => null) 
+                        : null;
+
+                    if (typeof fetchSkyplanOFPBytes !== 'function') {
+                        throw new Error("Skyplan OFP service unavailable.");
+                    }
+
+                    const result = await fetchSkyplanOFPBytes(flightId, token, flightNum, dateStr);
+                    
+                    if (result && result.pdfBytes && result.pdfBytes.byteLength > 0) {
+                        isFinalized = Boolean(result.isFinalized);
+                        isCached = Boolean(result.isCached);
+                        pdfBlob = new Blob([result.pdfBytes], { type: 'application/pdf' });
+                    } else {
+                        throw new Error("Empty PDF data received from server.");
+                    }
+                } catch (netErr) {
+                    console.warn("Network OFP fetch failed, falling back to local DB:", netErr);
+                    const offlineFallback = await tryReadOfflineCache();
+                    if (offlineFallback) {
+                        pdfBlob = offlineFallback.blob;
+                        isFinalized = offlineFallback.isFinalized;
+                        isCached = true;
+                    } else {
+                        throw netErr;
+                    }
+                }
             }
 
             if (!pdfBlob || pdfBlob.size < 500) {
-                throw new Error("Unable to generate PDF preview: Document data is empty.");
+                throw new Error("Unable to preview OFP: Document data is corrupt or empty.");
             }
 
-            const pdfUrl = URL.createObjectURL(pdfBlob);
+            pdfUrl = URL.createObjectURL(pdfBlob);
             
             let statusTag = '';
             if (isCached) {
@@ -8702,7 +9498,9 @@ function getDepartureICAO(routeStr) {
                 </div>
             `;
 
-            // Configure Modal Action Buttons
+            // 4. Close Loading Modal & Display Preview Modal
+            closeCurrentModal();
+
             const modalConfig = {
                 title: `${flightNum || 'FLT'} (${dateStr || ''})${statusTag}`,
                 bodyHTML: bodyHTML,
@@ -8714,20 +9512,40 @@ function getDepartureICAO(routeStr) {
                 modalConfig.confirmText = 'Close';
                 modalConfig.cancelText = 'Open Fullscreen';
                 modalConfig.onCancel = () => window.open(pdfUrl, '_blank');
+                modalConfig.onConfirm = () => {
+                    cleanupPdfUrl();
+                    closeCurrentModal();
+                };
             } else {
                 modalConfig.confirmText = 'Activate OFP';
                 modalConfig.cancelText = 'Close';
                 modalConfig.onConfirm = () => {
+                    cleanupPdfUrl();
+                    closeCurrentModal();
                     if (typeof importOFPFromSkyplan === 'function') {
                         importOFPFromSkyplan(flightId, flightNum, dateStr, tailNumber);
                     }
                 };
+                modalConfig.onCancel = () => {
+                    cleanupPdfUrl();
+                    closeCurrentModal();
+                };
             }
 
-            createModal(modalConfig);
+            if (typeof createModal === 'function') {
+                createModal(modalConfig);
+            }
+
         } catch (error) {
-            console.error("Preview failed:", error);
-            alert(error.message);
+            cleanupPdfUrl();
+            closeCurrentModal();
+            console.error("OFP Preview failed:", error);
+            
+            if (typeof showToast === 'function') {
+                showToast(error.message || "Failed to load OFP", "error");
+            } else {
+                alert(error.message || "Failed to load OFP");
+            }
         }
     };
 
