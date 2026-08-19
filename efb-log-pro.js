@@ -3,9 +3,9 @@
 // 1. CONFIGURATION
 // ==========================================
 
-    const APP_VERSION = "2.2.5";
+    const APP_VERSION = "2.2.6";
 const RELEASE_NOTES = {
-        "2.2.5": {
+        "2.2.6": {
             title: "Release Notes",
             notes: [
                 "🔑 Improved Skyplan token prompt with auto-quote cleaning & smooth background refresh",
@@ -26,7 +26,7 @@ const RELEASE_NOTES = {
     const LOCKOUT_TIME = 15 * 60 * 1000; // 15 minutes
     const AUDIT_LOG_KEY = 'efb_audit_log';
     const MAX_LOG_ENTRIES = 1000;
-    const EXPECTED_SW_HASH = 'e28bdd7d8994744a329b95973b648beb68a4fe9d8d315790ff57c8ad45ce8f3e';
+    const EXPECTED_SW_HASH = 'f0ca4e2d7e00c8bd1e8296903368e2185c1e270654012af896dbbd5c942ae970';
     const SW_HASH_STORAGE_KEY = 'efb_sw_hash_cache';
     const PERSISTENT_INPUT_IDS = [
         'front-atis', 'front-atc', 'front-altm1', 'front-stby', 'front-altm2',
@@ -3626,6 +3626,40 @@ const RELEASE_NOTES = {
         });
     }
 
+    // ── HELPER: MANAGE LOADING MODALS VIA CREATEMODAL ──
+    function showModalLoader(title, statusText) {
+        hideModalLoader();
+
+        if (typeof createModal === 'function') {
+            createModal({
+                title: title || 'Loading',
+                icon: '⏳',
+                type: 'info',
+                compact: true,
+                bodyHTML: `
+                    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 15px 0;">
+                        <div style="width: 36px; height: 36px; border: 3px solid rgba(255,255,255,0.15); border-top-color: var(--accent, #007aff); border-radius: 50%; animation: efbSpin 0.8s linear infinite;"></div>
+                        <div style="font-size: 14px; font-weight: 500; color: var(--text, #ffffff); text-align: center;">${statusText || 'Please wait...'}</div>
+                    </div>
+                    <style>@keyframes efbSpin { 100% { transform: rotate(360deg); } }</style>
+                `
+            });
+
+            // Tag and hide the confirm/cancel button container so user cannot click OK during loading
+            const dialog = document.body.lastElementChild;
+            if (dialog) {
+                dialog.setAttribute('data-efb-loader', 'true');
+                const btnContainer = dialog.querySelector('#modal-confirm')?.parentElement;
+                if (btnContainer) btnContainer.style.display = 'none';
+            }
+        }
+    }
+
+    function hideModalLoader() {
+        const loaders = document.querySelectorAll('[data-efb-loader="true"]');
+        loaders.forEach(el => el.remove());
+    }
+
     // Unified Modal Builder (Optimized layout rendering)
     function createModal(options, legacyMessage = '', legacyConfirm = 'OK', legacyCancel = null) {
         let opts = {};
@@ -4955,7 +4989,7 @@ const RELEASE_NOTES = {
                 const journeyLogNoStr = `${month}-${day} - ${fltDigits} - 1`;
 
                 page.drawText(journeyLogNoStr, {
-                    x: jlAnchor[4] + 140,
+                    x: jlAnchor[4] + 160,
                     y: jlAnchor[5],
                     size: nameFontSize,
                     font
@@ -4978,7 +5012,7 @@ const RELEASE_NOTES = {
             if (captainNameStr) {
                 const capAnchor = findAnchor(textItems, "Captain/KBC:");
                 if (capAnchor) {
-                    page.drawText(captainNameStr.toUpperCase(), { x: capAnchor[4] + 70, y: capAnchor[5], size: nameFontSize, font });
+                    page.drawText(captainNameStr.toUpperCase(), { x: capAnchor[4] + 65, y: capAnchor[5], size: nameFontSize, font });
                 }
             }
 
@@ -5148,11 +5182,12 @@ const RELEASE_NOTES = {
 
             const sortedCrew = [...activeCrewList].sort((a, b) => getCrewRank(a.Position) - getCrewRank(b.Position));
             const extractEmpId = m => m.EmployeeID || m.EmployeeId || m.StaffNo || m.StaffNumber || m.Code || m.Id || '';
+            
 
             sortedCrew.forEach((member, i) => {
                 const crewCount = sortedCrew.length;
-                const dynamicRowGap = crewCount > 8 ? 14 : (journeyConfig?.rowGap || 17);
-                const y = crewBaselineY - (i * dynamicRowGap);
+                const baseRowGap = journeyConfig?.rowGap || 17;
+                const y = crewBaselineY - (i * baseRowGap);
                 
                 let posUpper = String(member.Position || '').trim().toUpperCase();
                 const isDHC = posUpper === 'DHC' || posUpper === 'DEADHEAD';
@@ -8665,21 +8700,21 @@ function getDepartureICAO(routeStr) {
             `;
 
             flights.forEach(f => {
-                if (!f) return;
+                if (!f || typeof f !== 'object') return;
 
                 const dateStr = f.StdLt ? String(f.StdLt).split('T')[0] : (f.Date ? String(f.Date).split('T')[0] : 'Unknown');
-                const carrier = (f.CarrierCode || '').trim();
-                const fltNo = (f.FlightNumber || '').trim();
-                const flightNum = fltNo.startsWith(carrier) ? fltNo : `${carrier}${fltNo}`;
+                const carrier = String(f.CarrierCode || f.carrierCode || '').trim();
+                const fltNo = String(f.FlightNumber || f.flightNumber || '').trim();
+                const flightNum = (carrier && fltNo.startsWith(carrier)) ? fltNo : `${carrier}${fltNo}`;
                 
-                const depStn = f.DepartureStationIcaoCode || f.DepartureStationCode || 'XXXX';
-                const arrStn = f.ArrivalStationIcaoCode || f.ArrivalStationCode || 'XXXX';
+                const depStn = String(f.DepartureStationIcaoCode || f.DepartureStationCode || 'XXXX').trim();
+                const arrStn = String(f.ArrivalStationIcaoCode || f.ArrivalStationCode || 'XXXX').trim();
                 const routing = `${depStn} ➔ ${arrStn}`;
                 
-                const stdStr = f.StdLt && f.StdLt.includes('T') ? f.StdLt.split('T')[1].substring(0, 5) : (f.Std || '--:--');
-                const staStr = f.StaLt && f.StaLt.includes('T') ? f.StaLt.split('T')[1].substring(0, 5) : (f.Sta || '--:--');
+                const stdStr = f.StdLt && String(f.StdLt).includes('T') ? String(f.StdLt).split('T')[1].substring(0, 5) : (String(f.Std || '--:--'));
+                const staStr = f.StaLt && String(f.StaLt).includes('T') ? String(f.StaLt).split('T')[1].substring(0, 5) : (String(f.Sta || '--:--'));
                 
-                const aircraft = (f.RegistrationNumber || f.AircraftDescription || 'TBA').trim();
+                const aircraft = String(f.RegistrationNumber || f.AircraftDescription || 'TBA').trim();
 
                 // Calculate Block Time
                 let blockTime = '--:--';
@@ -9200,136 +9235,81 @@ function getDepartureICAO(routeStr) {
         }
     }
 
-    window.importOFPFromSkyplan = async function(flightId, flightNum, dateStr, tailNumber) {
-        const safeToast = (msg, type = 'info') => {
-            if (typeof showToast === 'function') showToast(msg, type);
-            else if (type === 'error') alert(msg);
-        };
-
-        const closeLoadingModal = () => {
-            const modal = document.querySelector('.modal-overlay, .modal-backdrop, [role="dialog"]');
-            if (modal) modal.remove();
-        };
-
-        // 1. Display Persistent Loading Modal
-        if (typeof createModal === 'function') {
-            createModal({
-                title: 'Importing OFP',
-                message: `
-                    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px 0;">
-                        <div style="width: 38px; height: 38px; border: 3px solid rgba(255,255,255,0.15); border-top-color: var(--accent, #007aff); border-radius: 50%; animation: spinImport 0.8s linear infinite;"></div>
-                        <div style="font-size: 14px; font-weight: 600; color: var(--text, #ffffff); text-align: center;">
-                            Downloading & Analyzing OFP for <strong>${flightNum || 'Flight'}</strong>...
-                        </div>
-                    </div>
-                    <style>
-                        @keyframes spinImport { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-                    </style>
-                `,
-                compact: true,
-                cancelText: 'Cancel'
-            });
-
-            const confirmBtn = document.getElementById('modal-confirm');
-            if (confirmBtn) confirmBtn.style.display = 'none';
-
-            const cancelBtn = document.getElementById('modal-cancel');
-            if (cancelBtn) cancelBtn.onclick = () => closeLoadingModal();
-        }
+    window.importOFPFromSkyplan = async function(flightId, flightNum, dateStr, tailNumber, preloadedPdfBytes = null) {
+        showModalLoader("Activating OFP", `Analyzing and preparing flight plan for <strong>${flightNum || 'Flight'}</strong>...`);
 
         try {
-            let pdfBytes = null;
+            let pdfBytes = preloadedPdfBytes;
             let isFinalized = false;
 
-            // Helper for reading local cache if offline or on network failure
-            const tryReadOffline = async () => {
-                if (typeof getPdfFromOfflineCache !== 'function') return null;
-                try {
+            // 1. Fetch bytes if not passed from preview
+            if (!pdfBytes || (pdfBytes.byteLength || pdfBytes.length || 0) < 500) {
+                if (!navigator.onLine && typeof getPdfFromOfflineCache === 'function') {
                     const cached = await getPdfFromOfflineCache(flightId, flightNum, dateStr);
-                    if (cached && cached.pdfBytes && cached.pdfBytes.byteLength > 0) {
-                        return {
-                            pdfBytes: cached.pdfBytes,
-                            isFinalized: Boolean(cached.isFinalized)
-                        };
+                    if (cached && cached.pdfBytes) {
+                        pdfBytes = cached.pdfBytes;
+                        isFinalized = Boolean(cached.isFinalized);
                     }
-                } catch (e) {
-                    console.warn("Offline cache read failed:", e);
                 }
-                return null;
-            };
 
-            // 2. Fetch Data (Network with Offline Fallback)
-            if (!navigator.onLine) {
-                const offlineData = await tryReadOffline();
-                if (offlineData) {
-                    pdfBytes = offlineData.pdfBytes;
-                    isFinalized = offlineData.isFinalized;
-                }
-            }
-
-            if (!pdfBytes) {
-                try {
-                    const token = typeof getValidSkyplanToken === 'function' 
-                        ? await getValidSkyplanToken().catch(() => null) 
-                        : null;
-
-                    if (typeof fetchSkyplanOFPBytes !== 'function') {
-                        throw new Error("Skyplan fetch service is unavailable.");
-                    }
-
+                if (!pdfBytes) {
+                    const token = typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken().catch(() => null) : null;
+                    if (typeof fetchSkyplanOFPBytes !== 'function') throw new Error("fetchSkyplanOFPBytes service is unavailable.");
+                    
                     const result = await fetchSkyplanOFPBytes(flightId, token, flightNum, dateStr);
-                    if (result && result.pdfBytes && result.pdfBytes.byteLength > 0) {
+                    if (result && result.pdfBytes) {
                         pdfBytes = result.pdfBytes;
                         isFinalized = Boolean(result.isFinalized);
-                    } else {
-                        throw new Error("Empty OFP data returned from server.");
-                    }
-                } catch (netErr) {
-                    console.warn("Online fetch failed, checking offline cache fallback:", netErr);
-                    const offlineFallback = await tryReadOffline();
-                    if (offlineFallback) {
-                        pdfBytes = offlineFallback.pdfBytes;
-                        isFinalized = offlineFallback.isFinalized;
-                    } else {
-                        throw netErr;
                     }
                 }
             }
 
-            if (!pdfBytes || pdfBytes.byteLength < 500) {
+            if (!pdfBytes || (pdfBytes.byteLength || pdfBytes.length || 0) < 500) {
                 throw new Error("Document data is missing or corrupted.");
             }
 
             const safeDate = dateStr ? String(dateStr).replace(/[-/.]/g, '') : 'UnknownDate';
             const safeFlight = flightNum ? String(flightNum).replace(/\s+/g, '') : 'UnknownFlight';
 
-            // 3. Handle Already Finalized Flights
+            // 2. Handle already finalized flight
             if (isFinalized) {
-                closeLoadingModal();
-                localStorage.setItem(`skyplan_finalized_${flightId}`, 'true');
+                hideModalLoader();
+                try {
+                    localStorage.setItem(`skyplan_finalized_${flightId}`, 'true');
+                } catch (e) {}
+
                 const blob = new Blob([pdfBytes], { type: 'application/pdf' });
                 const fileName = `${safeFlight}_${safeDate}_FINALIZED.pdf`;
-                
                 if (typeof downloadBlob === 'function') downloadBlob(blob, fileName);
-                safeToast("This OFP is already finalized on Cloud.", "warning");
+
+                if (typeof createModal === 'function') {
+                    createModal({
+                        title: 'Already Finalized',
+                        message: `The OFP for <strong>${flightNum}</strong> has already been finalized on Cloud and cannot be edited.`,
+                        type: 'info',
+                        icon: 'ℹ️',
+                        confirmText: 'OK',
+                        compact: true
+                    });
+                }
                 return;
             }
 
-            // 4. Parse & Analyze OFP
+            // 3. Convert bytes to File and run analysis
             const fileName = `${safeFlight}_${safeDate}_OFP.pdf`;
             const file = new File([pdfBytes], fileName, { type: 'application/pdf' });
 
             if (typeof runAnalysis !== 'function') {
-                throw new Error("Core PDF analyzer service (runAnalysis) is missing.");
+                throw new Error("Core PDF analyzer (runAnalysis) is missing.");
             }
 
             const analysisResult = await runAnalysis(file, false);
             
-            // Resolve Target Record ID safely without forcing NaN on strings
             let newId = (analysisResult && typeof analysisResult === 'object') 
                 ? (analysisResult.id ?? analysisResult.recordId) 
                 : localStorage.getItem('activeOFPId');
 
+            // 4. Activate OFP in UI
             if (newId !== null && newId !== undefined) {
                 const numVal = Number(newId);
                 newId = (!isNaN(numVal) && String(newId).trim() !== '') ? numVal : newId;
@@ -9339,7 +9319,7 @@ function getDepartureICAO(routeStr) {
                 }
             }
 
-            // 5. Post-Activation Sync (Crew & Defect Lists)
+            // 5. Post-activation sync
             if (typeof updateCrewDatalists === 'function') updateCrewDatalists();
 
             const aircraftReg = (tailNumber && tailNumber !== 'TBA' && tailNumber !== '-') 
@@ -9350,139 +9330,109 @@ function getDepartureICAO(routeStr) {
                 try {
                     window.fetchAircraftDefects(aircraftReg);
                 } catch (e) {
-                    console.warn("Non-fatal defect sync error:", e);
+                    console.warn("[Defects Fetch Warning]", e);
                 }
             }
 
-            closeLoadingModal();
-            safeToast("OFP imported and activated successfully", "success");
+            hideModalLoader();
+
+            // 6. Present Success Modal via createModal
+            if (typeof createModal === 'function') {
+                createModal({
+                    title: 'OFP Activated',
+                    message: `Flight plan for <strong>${flightNum}</strong> (${dateStr}) has been successfully imported and activated.`,
+                    icon: '✅',
+                    type: 'info',
+                    confirmText: 'OK',
+                    compact: true
+                });
+            }
 
         } catch (error) {
-            closeLoadingModal();
+            hideModalLoader();
             console.error("OFP Import Error:", error);
-            safeToast(error.message || "Failed to import OFP", "error");
+
+            if (typeof createModal === 'function') {
+                createModal({
+                    title: 'Import Failed',
+                    message: error.message || "Failed to import and activate OFP.",
+                    type: 'error',
+                    icon: '⚠️',
+                    confirmText: 'Close',
+                    compact: true
+                });
+            } else {
+                alert("Error importing OFP: " + error.message);
+            }
         }
     };
 
     window.previewOFPFromSkyplan = async function(flightId, flightNum, dateStr, tailNumber = '') {
         let pdfUrl = null;
+        let downloadedBytes = null;
 
-        const closeCurrentModal = () => {
-            const modal = document.querySelector('.modal-overlay, .modal-backdrop, [role="dialog"]');
-            if (modal) modal.remove();
-        };
-
-        const cleanupPdfUrl = () => {
+        const cleanupUrl = () => {
             if (pdfUrl) {
                 URL.revokeObjectURL(pdfUrl);
                 pdfUrl = null;
             }
         };
 
-        // 1. Show Persistent Loading Modal
-        if (typeof createModal === 'function') {
-            createModal({
-                title: `Loading OFP`,
-                message: `
-                    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px 0;">
-                        <div style="width: 38px; height: 38px; border: 3px solid rgba(255,255,255,0.15); border-top-color: var(--accent, #007aff); border-radius: 50%; animation: spinOFP 0.8s linear infinite;"></div>
-                        <div style="font-size: 14px; font-weight: 600; color: var(--text, #ffffff); text-align: center;">
-                            Fetching OFP for <strong>${flightNum || 'Flight'}</strong> (${dateStr || ''})...
-                        </div>
-                    </div>
-                    <style>
-                        @keyframes spinOFP { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-                    </style>
-                `,
-                compact: true,
-                cancelText: 'Cancel'
-            });
-
-            // Hide confirm button during loading
-            const confirmBtn = document.getElementById('modal-confirm');
-            if (confirmBtn) confirmBtn.style.display = 'none';
-
-            const cancelBtn = document.getElementById('modal-cancel');
-            if (cancelBtn) {
-                cancelBtn.onclick = () => {
-                    cleanupPdfUrl();
-                    closeCurrentModal();
-                };
-            }
-        }
+        showModalLoader("Loading OFP", `Fetching flight plan for <strong>${flightNum || 'Flight'}</strong> (${dateStr || ''})...`);
 
         try {
             let pdfBlob = null;
             let isFinalized = false;
             let isCached = false;
 
-            // Helper for offline DB read
-            const tryReadOfflineCache = async () => {
+            // 1. Offline Cache Check
+            const tryReadOffline = async () => {
                 if (typeof getPdfFromOfflineCache !== 'function') return null;
                 try {
                     const cached = await getPdfFromOfflineCache(flightId, flightNum, dateStr);
-                    if (cached && cached.pdfBytes && cached.pdfBytes.byteLength > 0) {
-                        return {
-                            blob: new Blob([cached.pdfBytes], { type: 'application/pdf' }),
-                            isFinalized: Boolean(cached.isFinalized),
-                            isCached: true
-                        };
+                    if (cached && cached.pdfBytes && (cached.pdfBytes.byteLength || cached.pdfBytes.length || 0) > 500) {
+                        return cached;
                     }
                 } catch (e) {
-                    console.warn("Offline cache read failed:", e);
+                    console.warn("[Offline Cache Read Warning]", e);
                 }
                 return null;
             };
 
-            // 2. Offline Mode Check
             if (!navigator.onLine) {
-                const offlineResult = await tryReadOfflineCache();
-                if (offlineResult) {
-                    pdfBlob = offlineResult.blob;
-                    isFinalized = offlineResult.isFinalized;
+                const cached = await tryReadOffline();
+                if (cached) {
+                    downloadedBytes = cached.pdfBytes;
+                    pdfBlob = new Blob([cached.pdfBytes], { type: 'application/pdf' });
+                    isFinalized = Boolean(cached.isFinalized);
                     isCached = true;
                 }
             }
 
-            // 3. Online Fetch with Automatic Offline Cache Fallback
+            // 2. Fetch from Skyplan API
             if (!pdfBlob) {
-                try {
-                    const token = typeof getValidSkyplanToken === 'function' 
-                        ? await getValidSkyplanToken().catch(() => null) 
-                        : null;
+                const token = typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken().catch(() => null) : null;
+                if (typeof fetchSkyplanOFPBytes !== 'function') {
+                    throw new Error("Skyplan download service is unavailable.");
+                }
 
-                    if (typeof fetchSkyplanOFPBytes !== 'function') {
-                        throw new Error("Skyplan OFP service unavailable.");
-                    }
-
-                    const result = await fetchSkyplanOFPBytes(flightId, token, flightNum, dateStr);
-                    
-                    if (result && result.pdfBytes && result.pdfBytes.byteLength > 0) {
-                        isFinalized = Boolean(result.isFinalized);
-                        isCached = Boolean(result.isCached);
-                        pdfBlob = new Blob([result.pdfBytes], { type: 'application/pdf' });
-                    } else {
-                        throw new Error("Empty PDF data received from server.");
-                    }
-                } catch (netErr) {
-                    console.warn("Network OFP fetch failed, falling back to local DB:", netErr);
-                    const offlineFallback = await tryReadOfflineCache();
-                    if (offlineFallback) {
-                        pdfBlob = offlineFallback.blob;
-                        isFinalized = offlineFallback.isFinalized;
-                        isCached = true;
-                    } else {
-                        throw netErr;
-                    }
+                const result = await fetchSkyplanOFPBytes(flightId, token, flightNum, dateStr);
+                if (result && result.pdfBytes && (result.pdfBytes.byteLength || result.pdfBytes.length || 0) > 500) {
+                    downloadedBytes = result.pdfBytes;
+                    isFinalized = Boolean(result.isFinalized);
+                    isCached = Boolean(result.isCached);
+                    pdfBlob = new Blob([result.pdfBytes], { type: 'application/pdf' });
+                } else {
+                    throw new Error("Unable to retrieve valid OFP PDF data.");
                 }
             }
 
             if (!pdfBlob || pdfBlob.size < 500) {
-                throw new Error("Unable to preview OFP: Document data is corrupt or empty.");
+                throw new Error("Document data is empty or corrupt.");
             }
 
             pdfUrl = URL.createObjectURL(pdfBlob);
-            
+
             let statusTag = '';
             if (isCached) {
                 statusTag = ' <span style="color: #ffb300; font-size: 11px; font-weight: bold; margin-left: 8px;">⚡Offline Cache</span>';
@@ -9498,8 +9448,8 @@ function getDepartureICAO(routeStr) {
                 </div>
             `;
 
-            // 4. Close Loading Modal & Display Preview Modal
-            closeCurrentModal();
+            // Dismiss loader before opening the preview viewer
+            hideModalLoader();
 
             const modalConfig = {
                 title: `${flightNum || 'FLT'} (${dateStr || ''})${statusTag}`,
@@ -9512,24 +9462,18 @@ function getDepartureICAO(routeStr) {
                 modalConfig.confirmText = 'Close';
                 modalConfig.cancelText = 'Open Fullscreen';
                 modalConfig.onCancel = () => window.open(pdfUrl, '_blank');
-                modalConfig.onConfirm = () => {
-                    cleanupPdfUrl();
-                    closeCurrentModal();
-                };
+                modalConfig.onConfirm = () => cleanupUrl();
             } else {
                 modalConfig.confirmText = 'Activate OFP';
                 modalConfig.cancelText = 'Close';
                 modalConfig.onConfirm = () => {
-                    cleanupPdfUrl();
-                    closeCurrentModal();
+                    cleanupUrl();
+                    // Pass downloaded bytes directly to avoid a duplicate network request
                     if (typeof importOFPFromSkyplan === 'function') {
-                        importOFPFromSkyplan(flightId, flightNum, dateStr, tailNumber);
+                        importOFPFromSkyplan(flightId, flightNum, dateStr, tailNumber, downloadedBytes);
                     }
                 };
-                modalConfig.onCancel = () => {
-                    cleanupPdfUrl();
-                    closeCurrentModal();
-                };
+                modalConfig.onCancel = () => cleanupUrl();
             }
 
             if (typeof createModal === 'function') {
@@ -9537,14 +9481,21 @@ function getDepartureICAO(routeStr) {
             }
 
         } catch (error) {
-            cleanupPdfUrl();
-            closeCurrentModal();
-            console.error("OFP Preview failed:", error);
+            cleanupUrl();
+            hideModalLoader();
+            console.error("Preview failed:", error);
             
-            if (typeof showToast === 'function') {
-                showToast(error.message || "Failed to load OFP", "error");
+            if (typeof createModal === 'function') {
+                createModal({
+                    title: 'Preview Failed',
+                    message: error.message || "Failed to load OFP preview.",
+                    type: 'error',
+                    icon: '⚠️',
+                    confirmText: 'OK',
+                    compact: true
+                });
             } else {
-                alert(error.message || "Failed to load OFP");
+                alert(error.message || "Failed to load OFP preview.");
             }
         }
     };
