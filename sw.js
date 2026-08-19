@@ -1,5 +1,5 @@
-const CACHE_NAME = 'efb-log-pro-v2.2.6';
-const SW_VERSION = '2.2.6';
+const CACHE_NAME = 'efb-log-pro-v2.2.7';
+const SW_VERSION = '2.2.7';
 
 const STATIC_ASSETS = [
   './pdf-lib.min.js',

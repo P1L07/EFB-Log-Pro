@@ -3,9 +3,9 @@
 // 1. CONFIGURATION
 // ==========================================
 
-    const APP_VERSION = "2.2.6";
+    const APP_VERSION = "2.2.7";
 const RELEASE_NOTES = {
-        "2.2.6": {
+        "2.2.7": {
             title: "Release Notes",
             notes: [
                 "🔑 Improved Skyplan token prompt with auto-quote cleaning & smooth background refresh",
@@ -26,7 +26,7 @@ const RELEASE_NOTES = {
     const LOCKOUT_TIME = 15 * 60 * 1000; // 15 minutes
     const AUDIT_LOG_KEY = 'efb_audit_log';
     const MAX_LOG_ENTRIES = 1000;
-    const EXPECTED_SW_HASH = 'f0ca4e2d7e00c8bd1e8296903368e2185c1e270654012af896dbbd5c942ae970';
+    const EXPECTED_SW_HASH = '9576620d8aa0dc59965da7527c86f0d4616e76af27f345d134140d6a622af7cc';
     const SW_HASH_STORAGE_KEY = 'efb_sw_hash_cache';
     const PERSISTENT_INPUT_IDS = [
         'front-atis', 'front-atc', 'front-altm1', 'front-stby', 'front-altm2',
