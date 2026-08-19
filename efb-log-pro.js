@@ -5365,38 +5365,40 @@ const RELEASE_NOTES = {
             </div>
         `;
 
-        if (typeof createModal === 'function') {
-            createModal({
-                title: 'OFP Submission',
-                message: `Select submission method for <strong>${flt || 'Flight'}</strong> (${date || ''}):`,
-                icon: '✈️',
-                cancelText: 'Modify',
-                bodyHTML: bodyHTML,
-                compact: true
-            });
+        if (typeof createModal !== 'function') {
+            const blob = toBlob(pdfBytes);
+            if (typeof downloadBlob === 'function') downloadBlob(blob, filename);
+            return;
         }
 
-        const confirmBtn = document.getElementById('modal-confirm');
-        if (confirmBtn) confirmBtn.style.display = 'none';
+        createModal({
+            title: 'OFP Submission',
+            message: `Select submission method for <strong>${flt || 'Flight'}</strong> (${date || ''}):`,
+            icon: '✈️',
+            cancelText: 'Modify',
+            bodyHTML: bodyHTML,
+            compact: true
+        });
 
-        const closeModal = () => {
-            const actionContainer = document.getElementById('ofp-finalize-actions');
-            const modalElement = actionContainer ? actionContainer.closest('.modal-overlay, .modal, [role="dialog"]') : null;
-            if (modalElement && modalElement.parentNode) {
-                modalElement.remove();
-            } else {
-                const genericModal = document.querySelector('.modal-overlay, .modal-backdrop');
-                if (genericModal) genericModal.remove();
+        // Tag the newly created modal overlay directly
+        const submissionDialog = document.body.lastElementChild;
+        if (submissionDialog) {
+            submissionDialog.setAttribute('id', 'ofp-submission-dialog');
+            const confirmBtn = submissionDialog.querySelector('#modal-confirm');
+            if (confirmBtn) confirmBtn.style.display = 'none';
+        }
+
+        const closeSubmissionModal = () => {
+            const modal = document.getElementById('ofp-submission-dialog') || submissionDialog;
+            if (modal && modal.parentNode) {
+                modal.remove();
             }
         };
 
-        const cancelBtn = document.getElementById('modal-cancel');
-        if (cancelBtn) {
-            cancelBtn.onclick = () => closeModal();
-        }
-
-        // Action executor: only prompts reset if the export action completes without throwing
         const executeActionAndReset = async (actionCallback) => {
+            // Immediately destroy the submission modal so it cannot linger in the background
+            closeSubmissionModal();
+
             let actionSucceeded = false;
             try {
                 await actionCallback();
@@ -5404,20 +5406,13 @@ const RELEASE_NOTES = {
             } catch (err) {
                 console.error('[Action Error]', err);
                 safeToast(`Action failed: ${err?.message || err}`, 'error');
-                // Re-enable action buttons on failure
-                const actionContainer = document.getElementById('ofp-finalize-actions');
-                if (actionContainer) {
-                    actionContainer.querySelectorAll('button').forEach(b => b.disabled = false);
-                }
                 return;
-            } finally {
-                if (actionSucceeded) closeModal();
             }
 
-            // Post-send reset prompt only if action succeeded
-            setTimeout(async () => {
-                if (typeof createModal !== 'function') return;
+            if (!actionSucceeded) return;
 
+            // Post-send reset prompt
+            setTimeout(async () => {
                 const userConfirmed = await createModal({
                     title: 'OFP Generated',
                     message: '<div style="text-align:center;">Click <strong>Close</strong> to wipe the active OFP.<br>Click <strong>Modify</strong> to keep editing.</div>',
@@ -5474,7 +5469,6 @@ const RELEASE_NOTES = {
         if (skyBtn) {
             skyBtn.onclick = () => {
                 skyBtn.disabled = true;
-                skyBtn.textContent = 'Uploading to Cloud...';
                 executeActionAndReset(async () => {
                     if (typeof uploadOFPToSkyplan !== 'function') {
                         throw new Error('Skyplan upload service unavailable');
@@ -5594,18 +5588,7 @@ const RELEASE_NOTES = {
                         };
 
                         drawWrappedField('front-atis', 40, coordsObj.atis);
-
-                        const atcText = (document.getElementById('front-atc')?.value || '').trim();
-                        const atcX = getCoordX(coordsObj.atcLabel);
-                        const atcY = getCoordY(coordsObj.atcLabel);
-                        if (atcX !== null && atcY !== null && atcText) {
-                            page.drawText(atcText.toUpperCase(), {
-                                x: atcX + 50,
-                                y: atcY + vLift,
-                                size: 12, 
-                                font: fontB
-                            });
-                        }
+                        drawWrappedField('front-atc', 50, coordsObj.atcLabel);
                     }
 
                     // Handwriting Mode (Awaited to avoid race condition)
@@ -6951,42 +6934,42 @@ function showAtisPopup() {
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim);">Info Letter</label>
                 <input type="text" id="atis-info" maxlength="1" placeholder="A" 
-                       style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; margin-top: 2px;">
+                       style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; margin-top: 2px; box-sizing: border-box;">
             </div>
 
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim);">Wind (dir/spd/gust)</label>
                 <input type="tel" id="atis-wind" placeholder="240/5" maxlength="9"
-                    style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; margin-top: 2px;">
+                    style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; margin-top: 2px; box-sizing: border-box;">
             </div>
 
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim); display: block;">Visibility</label>
                 <div style="margin-top: 2px;">
                     <input type="text" id="atis-vis" maxlength="4" placeholder="10KM" value="10"
-                        style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px;">
+                        style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; box-sizing: border-box;">
                 </div>
             </div>
 
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim); display: block;">Cloud</label>
                 <div style="margin-top: 2px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
-                    <label style="display: flex; align-items: center; gap: 3px; font-size: 13px;">
+                    <label style="display: flex; align-items: center; gap: 3px; font-size: 13px; cursor: pointer;">
                         <input type="checkbox" id="cloud-few"> FEW
                         <input type="text" id="cloud-few-alt" placeholder="040" maxlength="3" inputmode="numeric" pattern="[0-9]*"
                             style="width: 42px; padding: 4px; border-radius: 4px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 13px; display: none;">
                     </label>
-                    <label style="display: flex; align-items: center; gap: 3px; font-size: 13px;">
+                    <label style="display: flex; align-items: center; gap: 3px; font-size: 13px; cursor: pointer;">
                         <input type="checkbox" id="cloud-sct"> SCT
                         <input type="text" id="cloud-sct-alt" placeholder="040" maxlength="3" inputmode="numeric" pattern="[0-9]*"
                             style="width: 42px; padding: 4px; border-radius: 4px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 13px; display: none;">
                     </label>
-                    <label style="display: flex; align-items: center; gap: 3px; font-size: 13px;">
+                    <label style="display: flex; align-items: center; gap: 3px; font-size: 13px; cursor: pointer;">
                         <input type="checkbox" id="cloud-bkn"> BKN
                         <input type="text" id="cloud-bkn-alt" placeholder="040" maxlength="3" inputmode="numeric" pattern="[0-9]*"
                             style="width: 42px; padding: 4px; border-radius: 4px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 13px; display: none;">
                     </label>
-                    <label style="display: flex; align-items: center; gap: 3px; font-size: 13px;">
+                    <label style="display: flex; align-items: center; gap: 3px; font-size: 13px; cursor: pointer;">
                         <input type="checkbox" id="cloud-ovc"> OVC
                         <input type="text" id="cloud-ovc-alt" placeholder="040" maxlength="3" inputmode="numeric" pattern="[0-9]*"
                             style="width: 42px; padding: 4px; border-radius: 4px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 13px; display: none;">
@@ -6997,26 +6980,26 @@ function showAtisPopup() {
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim);">Temp/Dew</label>
                 <input type="tel" id="atis-temp" placeholder="15/10" maxlength="5"
-                    style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; margin-top: 2px;">
+                    style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; margin-top: 2px; box-sizing: border-box;">
             </div>
 
             <div>
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim);">QNH (digits only)</label>
                 <input type="tel" id="atis-qnh" maxlength="4" placeholder="1013"
-                       style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; margin-top: 2px;">
+                       style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; margin-top: 2px; box-sizing: border-box;">
             </div>
 
             <!-- RWY Condition (full width) -->
             <div style="grid-column: 1 / -1;">
                 <label style="font-size: 11px; font-weight: 600; color: var(--dim);">RWY Condition</label>
-                <select id="atis-rwy-cond" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; margin-top: 2px;">
+                <select id="atis-rwy-cond" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 16px; margin-top: 2px; box-sizing: border-box;">
                     <option value="DRY" selected>DRY</option>
                     <option value="WET">WET</option>
                     <option value="CONTAMINATED">CONTAMINATED</option>
                 </select>
                 <div id="atis-cc-wrapper" style="display: none; margin-top: 5px;">
                     <input type="text" id="atis-rwy-cc" placeholder="5/5/5 100/100/100" maxlength="30"
-                           style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 14px;">
+                           style="width: 100%; padding: 8px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 14px; box-sizing: border-box;">
                 </div>
             </div>
 
@@ -7024,10 +7007,10 @@ function showAtisPopup() {
             <div style="grid-column: 1 / -1; display: flex; gap: 15px; align-items: center; flex-wrap: wrap;">
                 <div style="display: flex; gap: 8px; align-items: center;">
                     <span style="font-size: 11px; font-weight: 600; color: var(--dim);">Sig WX</span>
-                    <label style="display: flex; align-items: center; gap: 4px; font-size: 13px;">
+                    <label style="display: flex; align-items: center; gap: 4px; font-size: 13px; cursor: pointer;">
                         <input type="checkbox" id="atis-nsc"> NSC
                     </label>
-                    <label style="display: flex; align-items: center; gap: 4px; font-size: 13px;">
+                    <label style="display: flex; align-items: center; gap: 4px; font-size: 13px; cursor: pointer;">
                         <input type="checkbox" id="atis-ts"> TS
                     </label>
                     <input type="text" id="atis-sigwx-other" placeholder="Other" maxlength="20"
@@ -7035,17 +7018,19 @@ function showAtisPopup() {
                 </div>
                 <div style="display: flex; gap: 8px; align-items: center;">
                     <span style="font-size: 11px; font-weight: 600; color: var(--dim);">Remarks</span>
-                    <label style="display: flex; align-items: center; gap: 4px; font-size: 13px;">
+                    <label style="display: flex; align-items: center; gap: 4px; font-size: 13px; cursor: pointer;">
                         <input type="checkbox" id="atis-nosig"> NOSIG
                     </label>
+                    <label style="display: flex; align-items: center; gap: 4px; font-size: 13px; cursor: pointer;">
+                        <input type="checkbox" id="atis-birds"> BIRDS
+                    </label>
                     <input type="text" id="atis-remarks-other" placeholder="Other" maxlength="50"
-                           style="width: 120px; padding: 6px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 14px;">
+                           style="width: 110px; padding: 6px; border-radius: 6px; background: var(--input); color: var(--text); border: 1px solid var(--border); font-size: 14px;">
                 </div>
             </div>
         </div>
     `;
 
-    // Modal call – now with custom maxWidth
     const modalPromise = createModal({
         title: 'ATIS',
         icon: '📡',
@@ -7054,7 +7039,7 @@ function showAtisPopup() {
         cancelText: 'Cancel',
         centered: false,
         compact: true,
-        maxWidth: '600px',   // ← wider popup
+        maxWidth: '600px',
         bodyHTML: bodyHTML,
         onConfirm: () => {
             const parts = [];
@@ -7071,18 +7056,18 @@ function showAtisPopup() {
             // Sig WX
             const nsc = document.getElementById('atis-nsc')?.checked;
             const ts = document.getElementById('atis-ts')?.checked;
-            const otherSig = document.getElementById('atis-sigwx-other')?.value.trim();
+            const otherSig = document.getElementById('atis-sigwx-other')?.value.trim().toUpperCase();
             if (nsc) parts.push('NSC');
             if (ts) parts.push('TS');
             if (otherSig) parts.push(otherSig);
 
-            // Cloud – only include if checkbox is checked and altitude is provided
+            // Cloud
             const cloudTypes = ['FEW', 'SCT', 'BKN', 'OVC'];
             cloudTypes.forEach(type => {
                 const cb = document.getElementById(`cloud-${type.toLowerCase()}`);
                 const altInput = document.getElementById(`cloud-${type.toLowerCase()}-alt`);
                 if (cb && cb.checked && altInput && altInput.value.trim() !== '') {
-                    const alt = altInput.value.trim().padStart(3, '0'); // ensure 3 digits (e.g., "040")
+                    const alt = altInput.value.trim().padStart(3, '0');
                     parts.push(`${type}${alt}`);
                 }
             });
@@ -7105,18 +7090,21 @@ function showAtisPopup() {
 
             // Remarks
             const nosig = document.getElementById('atis-nosig')?.checked;
-            const otherRem = document.getElementById('atis-remarks-other')?.value.trim();
+            const birds = document.getElementById('atis-birds')?.checked;
+            const otherRem = document.getElementById('atis-remarks-other')?.value.trim().toUpperCase();
             if (nosig) parts.push('NOSIG');
+            if (birds) parts.push('BIRDS');
             if (otherRem) parts.push(otherRem);
 
-            document.getElementById('front-atis').value = parts.join(' ');
+            const frontAtis = document.getElementById('front-atis');
+            if (frontAtis) {
+                frontAtis.value = parts.join(' ');
+                frontAtis.dispatchEvent(new Event('input', { bubbles: true }));
+            }
         }
     });
 
-
-    // After DOM insertion, set up dynamic behaviour
     requestAnimationFrame(() => {
-        // Define the field order for auto-advance
         const fieldOrder = [
             'atis-info',
             'atis-wind',
@@ -7125,20 +7113,17 @@ function showAtisPopup() {
             'atis-qnh'
         ];
 
-        // Helper to focus next field in the list
         function focusNext(currentId) {
             const idx = fieldOrder.indexOf(currentId);
             if (idx !== -1 && idx < fieldOrder.length - 1) {
                 const nextField = document.getElementById(fieldOrder[idx + 1]);
                 if (nextField) nextField.focus();
             } else {
-                // If no more text inputs, maybe focus Done button
                 const doneBtn = document.getElementById('modal-confirm');
                 if (doneBtn) doneBtn.focus();
             }
         }
 
-        // Auto-advance when a field is "full" (value length equals its maxlength)
         fieldOrder.forEach(id => {
             const el = document.getElementById(id);
             if (!el) return;
@@ -7150,26 +7135,18 @@ function showAtisPopup() {
             });
         });
 
-        // Wind mask – correctly formats DDD/SS/GG
         const windInput = document.getElementById('atis-wind');
         if (windInput) {
             windInput.addEventListener('input', function() {
                 let digits = this.value.replace(/[^\d]/g, '');
                 let formatted = '';
-                if (digits.length > 0) {
-                    formatted += digits.slice(0, 3); // direction
-                }
-                if (digits.length > 3) {
-                    formatted += '/' + digits.slice(3, 5); // speed (2 digits)
-                }
-                if (digits.length > 5) {
-                    formatted += '/' + digits.slice(5, 7); // gust (max 2 digits)
-                }
+                if (digits.length > 0) formatted += digits.slice(0, 3);
+                if (digits.length > 3) formatted += '/' + digits.slice(3, 5);
+                if (digits.length > 5) formatted += '/' + digits.slice(5, 7);
                 this.value = formatted;
             });
         }
 
-        // ----- Temp mask (unchanged) -----
         const tempInput = document.getElementById('atis-temp');
         if (tempInput) {
             tempInput.addEventListener('input', function() {
@@ -7181,7 +7158,6 @@ function showAtisPopup() {
             });
         }
 
-        // ----- QNH digits only (unchanged) -----
         const qnhInput = document.getElementById('atis-qnh');
         if (qnhInput) {
             qnhInput.addEventListener('input', function() {
@@ -7189,7 +7165,6 @@ function showAtisPopup() {
             });
         }
 
-        // ----- RWY condition toggle (unchanged) -----
         const rwyCondSelect = document.getElementById('atis-rwy-cond');
         const ccWrapper = document.getElementById('atis-cc-wrapper');
         if (rwyCondSelect && ccWrapper) {
@@ -7200,20 +7175,18 @@ function showAtisPopup() {
             toggle();
         }
 
-        // Cloud checkbox toggles – show/hide altitude input
         ['few', 'sct', 'bkn', 'ovc'].forEach(type => {
             const cb = document.getElementById(`cloud-${type}`);
             const alt = document.getElementById(`cloud-${type}-alt`);
             if (cb && alt) {
                 cb.addEventListener('change', () => {
                     alt.style.display = cb.checked ? 'inline-block' : 'none';
-                    if (cb.checked) alt.focus(); // focus altitude input immediately
+                    if (cb.checked) alt.focus();
                 });
             }
         });
 
-        // ----- Enter key to move to next field (unchanged) -----
-        const allInputs = Array.from(document.querySelectorAll('#atis-info, #atis-wind, #atis-vis, #atis-cloud, #atis-temp, #atis-qnh, #atis-sigwx-other, #atis-remarks-other, #atis-rwy-cc'));
+        const allInputs = Array.from(document.querySelectorAll('#atis-info, #atis-wind, #atis-vis, #atis-temp, #atis-qnh, #atis-sigwx-other, #atis-remarks-other, #atis-rwy-cc'));
         allInputs.forEach((input, idx) => {
             input.addEventListener('keydown', function(e) {
                 if (e.key === 'Enter') {
@@ -7225,7 +7198,6 @@ function showAtisPopup() {
             });
         });
 
-        // Focus first field
         document.getElementById('atis-info')?.focus();
     });
 
