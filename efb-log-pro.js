@@ -2331,6 +2331,66 @@ const RELEASE_NOTES = {
         calcDutyLogic();
     };
 
+    function calculateBaseMaxFDP(localStartMins) {
+        const t = localStartMins % 1440;
+        
+        if (t < 300 || t >= 1020) return 660; // 17:00-04:59 (Flat lowest limit: 11:00)
+        if (t >= 360 && t < 810) return 780;  // 06:00-13:29 (Flat max limit: 13:00)
+        
+        // 05:00 to 05:59: Increases by 15 mins every 15-minute step
+        if (t >= 300 && t < 360) return 720 + (Math.floor((t - 300) / 15) * 15);
+        
+        // 13:30 to 16:59: Decreases by 15 mins every 30-minute step
+        if (t >= 810 && t < 1020) return 765 - (Math.floor((t - 810) / 30) * 15);
+        
+        return 780; // Failsafe
+    }
+
+    window.recalcMaxFDP = function() {
+        const fcTimeStr = el('j-duty-start')?.value;
+        if (!fcTimeStr) return;
+
+        const ccTimeStr = el('j-cc-duty-start')?.value || fcTimeStr;
+        const fcMinsUTC = parseTimeStr(fcTimeStr);
+        const ccMinsUTC = parseTimeStr(ccTimeStr);
+        
+        dutyStartTime = fcMinsUTC;
+        const sectors = dailyLegs?.length || 1;
+
+        // OM-A: timeband for CC shall be based on the time FC reports.
+        // Convert UTC to local Home Base (KZ +300) assuming within 3 TZs or 48h
+        const localFcMins = (fcMinsUTC + 300) % 1440;
+        const baseFDP = calculateBaseMaxFDP(localFcMins);
+
+        // Dynamic reporting difference between Flight Crew and Cabin Crew
+        const reportingDiff = (fcMinsUTC - ccMinsUTC + 1440) % 1440;
+        
+        // OM-A: difference shall not exceed 1 hour
+        const cappedDiff = Math.min(reportingDiff, 60); 
+
+        // Sector reduction math
+        const sectorDrop = sectors >= 5 ? 90 : (sectors === 4 ? 60 : (sectors === 3 ? 30 : 0));
+        
+        // 1. Find FC Max limit (apply floor of 660 mins / 11:00)
+        const fcMax = Math.max(baseFDP - sectorDrop, 660);
+        
+        // 2. Add CC time difference directly to the FC's final limit
+        const ccMax = fcMax + cappedDiff;
+
+        safeSet('j-max-fdp', minsToTime(fcMax));
+        
+        const ccMaxInput = el('j-cc-max-fdp-hidden');
+        if (ccMaxInput) ccMaxInput.value = minsToTime(ccMax);
+    };
+
+    function getCCMaxFDP() {
+        return document.getElementById('j-cc-max-fdp-hidden')?.value || "00:00";
+    }
+
+    function setCCMaxFDP(value) {
+        safeSet('j-cc-max-fdp-hidden', value || "00:00");
+    }
+
     window.calculateDutyValues = function(std, flt, dep, dest) {
         if (!std) return { fc: "00:00", cc: "00:00", max: "00:00", ccMax: "00:00" };
 
@@ -2399,70 +2459,17 @@ const RELEASE_NOTES = {
         recalcMaxFDP();
     };
 
-    function calculateBaseMaxFDP(localStartMins) {
-        const t = localStartMins % 1440;
-        
-        if (t < 300 || t >= 1020) return 660; // 17:00-04:59 (Flat lowest limit)
-        if (t >= 360 && t < 810) return 780;  // 06:00-13:29 (Flat max limit)
-        
-        // 05:00 to 05:59: Increases by 15 mins every 15-minute step
-        if (t >= 300 && t < 360) return 720 + (Math.floor((t - 300) / 15) * 15);
-        
-        // 13:30 to 16:59: Decreases by 15 mins every 30-minute step
-        if (t >= 810 && t < 1020) return 765 - (Math.floor((t - 810) / 30) * 15);
-        
-        return 780; // Failsafe
-    }
-
-    function getCCMaxFDP() {
-        return document.getElementById('j-cc-max-fdp-hidden')?.value || "00:00";
-    }
-
-    window.recalcMaxFDP = function() {
-        const fcTimeStr = el('j-duty-start')?.value;
-        if (!fcTimeStr) return;
-
-        const ccTimeStr = el('j-cc-duty-start')?.value || fcTimeStr;
-        const fcMinsUTC = parseTimeStr(fcTimeStr);
-        const ccMinsUTC = parseTimeStr(ccTimeStr);
-        
-        dutyStartTime = fcMinsUTC;
-        const sectors = dailyLegs?.length || 1;
-
-        // Convert UTC to local KZ (+300)
-        const localFcMins = (fcMinsUTC + 300) % 1440;
-        const baseFDP = calculateBaseMaxFDP(localFcMins);
-
-        // Cap reporting difference at 60 mins max
-        const reportingDiff = (fcMinsUTC - ccMinsUTC + 1440) % 1440;
-        const cappedDiff = Math.min(reportingDiff, 60);
-
-        // Sector reduction math
-        const sectorDrop = sectors >= 5 ? 90 : (sectors === 4 ? 60 : (sectors === 3 ? 30 : 0));
-        
-        const fcMax = Math.max(baseFDP - sectorDrop, 660);
-        const ccMax = Math.max(baseFDP + cappedDiff - sectorDrop, 660);
-
-        safeSet('j-max-fdp', minsToTime(fcMax));
-        const ccMaxInput = el('j-cc-max-fdp-hidden');
-        if (ccMaxInput) ccMaxInput.value = minsToTime(ccMax);
-    };
-
-    function setCCMaxFDP(value) {
-        safeSet('j-cc-max-fdp-hidden', value || "00:00");
-    }
-
     function calculateNightDuty(startMinsUTC, endMinsUTC) {
         if (startMinsUTC == null || endMinsUTC == null) return "00:00";
 
         const start = startMinsUTC;
         const end = endMinsUTC < start ? endMinsUTC + 1440 : endMinsUTC;
 
-        // Night window UTC: 21:00 to 24:00 (1260 to 1440)
+        // Night window UTC: 21:00 to 23:59 (1260 to 1439)
         // Check overlap for current day and potential next day (if duty crosses midnight twice)
         const windows = [
-            { s: 1260, e: 1440 },
-            { s: 2700, e: 2880 } // Next day window
+            { s: 1260, e: 1439 },
+            { s: 2700, e: 2879 } // Next day window (1260+1440 to 1439+1440)
         ];
 
         let overlap = 0;
