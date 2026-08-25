@@ -2383,10 +2383,6 @@ const RELEASE_NOTES = {
         if (ccMaxInput) ccMaxInput.value = minsToTime(ccMax);
     };
 
-    function getCCMaxFDP() {
-        return document.getElementById('j-cc-max-fdp-hidden')?.value || "00:00";
-    }
-
     function setCCMaxFDP(value) {
         safeSet('j-cc-max-fdp-hidden', value || "00:00");
     }
@@ -4508,7 +4504,7 @@ const RELEASE_NOTES = {
         ['j-calc-ramp','j-burn','j-disc'].forEach(id => safeSet(id, '0'));
     }
 
-    window.addLeg = function() {
+window.addLeg = function() {
         const safeEl = id => typeof el === 'function' ? el(id) : document.getElementById(id);
         const safeToast = (msg, type) => {
             if (typeof showToast === 'function') showToast(msg, type);
@@ -4536,6 +4532,11 @@ const RELEASE_NOTES = {
 
         const dest = (safeEl('j-dest')?.value || '').trim();
         const dep = (safeEl('j-dep')?.value || '').trim();
+        
+        // FIX: The hidden Skyplan box has bad data (01:15), but the visible UI has the correct UTC time (08:40).
+        // We prioritize the visible UI text first. We also removed the ATD (j-out) fallback entirely.
+        const std = (safeEl('view-std-text')?.innerText || safeEl('j-std')?.value || '').trim();
+        const flt = (safeEl('view-flt')?.innerText || safeEl('j-flt')?.value || '').trim();
         if (!dest || !dep) return safeToast("No legs to insert", "error");
 
         const maxAllowedLegs = parseInt(safeEl('j-template-rows')?.value || (typeof JOURNEY_CONFIG !== 'undefined' ? JOURNEY_CONFIG.maxLegs : null) || "4", 10);
@@ -4544,25 +4545,28 @@ const RELEASE_NOTES = {
         const form = safeEl('leg-input-form');
         if (form) form.style.setProperty("display", "none", "important");
 
-        // 1. Duty calculation for the first leg
+        // 2. DUTY CALCULATION (ONLY FOR THE VERY FIRST LEG)
         if (dailyLegs.length === 0) {
-            const currentFC = safeEl('j-duty-start')?.value;
-            const currentCC = safeEl('j-cc-duty-start')?.value;
-
-            if ((!currentFC || currentFC === "00:00" || !currentCC || currentCC === "00:00") && typeof calculateDutyValues === 'function') {
-                const dutyValues = calculateDutyValues(safeEl('j-std')?.value || "", safeEl('j-flt')?.value || "", dep, dest) || {};
+            if (typeof calculateDutyValues === 'function') {
                 
-                if (!currentFC || currentFC === "00:00") doSafeSet('j-duty-start', dutyValues.fc || "00:00");
-                if (!currentCC || currentCC === "00:00") doSafeSet('j-cc-duty-start', dutyValues.cc || "00:00");
-                if (!safeEl('j-max-fdp')?.value || safeEl('j-max-fdp')?.value === "00:00") doSafeSet('j-max-fdp', dutyValues.max || "00:00");
+                const dutyValues = calculateDutyValues(std, flt, dep, dest) || {};
                 
-                if (typeof setCCMaxFDP === 'function') setCCMaxFDP(dutyValues.ccMax);
+                // FORCE OVERWRITE: We removed the check. It will now overwrite whatever 
+                // is in the boxes with the newly calculated values every single time.
+                doSafeSet('j-duty-start', dutyValues.fc || "00:00");
+                doSafeSet('j-cc-duty-start', dutyValues.cc || "00:00");
+                doSafeSet('j-max-fdp', dutyValues.max || "00:00");
+                
+                if (typeof setCCMaxFDP === 'function') {
+                    setCCMaxFDP(dutyValues.ccMax);
+                }
             }
             
+            // Set the global duty start time variable for other functions to use
             window.dutyStartTime = parseTime(safeEl('j-duty-start')?.value);
         }
 
-        // 2. Night Block calculation (Off-Block 'j-out' to On-Block 'j-in')
+        // 3. NIGHT BLOCK CALCULATION
         const offBlock = safeEl('j-out')?.value;
         const onBlock = safeEl('j-in')?.value;
         if (offBlock && onBlock && typeof calculateNightDuty === 'function') {
@@ -4573,7 +4577,7 @@ const RELEASE_NOTES = {
             doSafeSet('j-night-calc', '00:00');
         }
 
-        // 3. Data collection
+        // 4. COLLECT ALL DATA INTO THE ARRAY
         const d = {};
         const keysToSave = [
             'j-date', 'j-std', 'j-sta', 'j-flt', 'j-reg', 'j-dep', 'j-dest', 'j-altn', 'j-out', 'j-off', 'j-on', 'j-in', 
@@ -4588,7 +4592,7 @@ const RELEASE_NOTES = {
             d[k] = e ? (e.tagName === 'INPUT' || e.tagName === 'SELECT' || e.tagName === 'TEXTAREA' ? e.value : (e.innerText || e.textContent)) : "";
         });
 
-        // Cross-map keys safely without clobbering existing values
+        // Map fallbacks
         d['view-date'] = d['view-date'] || d['j-date'];
         d['view-reg'] = d['view-reg'] || d['j-reg'];
         d['view-dep'] = d['view-dep'] || d['j-dep'];
@@ -4609,15 +4613,17 @@ const RELEASE_NOTES = {
 
         dailyLegs.push(d);
         
+        // 5. CLEANUP & RECALCULATE FDP (Because sector count just went up)
         if (typeof recalcMaxFDP === 'function') requestAnimationFrame(recalcMaxFDP);
         if (typeof renderJourneyList === 'function') renderJourneyList();
+        
+        // Now clear the boxes for the next leg
         if (typeof clearJourneyInputs === 'function') clearJourneyInputs(d['j-shut']);
-
         ['j-dep', 'j-dest'].forEach(id => doSafeSet(id, ''));
 
         if (typeof validateOFPInputs === 'function') validateOFPInputs();
         if (typeof saveState === 'function') saveState();
-    };
+    };  
 
     window.moveLeg = function(index, direction) {
         const newIndex = index + direction;
@@ -4820,7 +4826,258 @@ const RELEASE_NOTES = {
         return Array.from(uniqueMap.values());
     }
 
-    window.downloadJourneyLog = async function(mode = 'download') {
+    // Ensure global crewData exists
+window.crewData = window.crewData || [];
+
+window.openCrewPopup = async function() {
+    const legs = (typeof dailyLegs !== 'undefined' && Array.isArray(dailyLegs)) ? dailyLegs : [];
+
+
+    // ADD THIS GUARD
+    if (legs.length === 0) {
+        if (typeof showToast === 'function') {
+            showToast("Please add at least one leg to calculate duty times.", "error");
+        }
+        return; 
+    }
+    const tbody = document.getElementById('crew-modal-body');
+    const modal = document.getElementById('crew-modal');
+
+    if (legs.length > 0) {
+    const firstLeg = legs[0];
+    const fcStart = document.getElementById('j-duty-start')?.value;
+    const ccStart = document.getElementById('j-cc-duty-start')?.value;
+
+    const needsRecalc = 
+        (!fcStart || fcStart === "00:00") || 
+        (!ccStart || ccStart === "00:00");
+
+    if (needsRecalc && typeof calculateDutyValues === 'function') {
+        // Use the same inputs as addLeg would
+        const std = firstLeg['j-std'] || '';
+        const flt = firstLeg['j-flt'] || '';
+        const dep = firstLeg['j-dep'] || '';
+        const dest = firstLeg['j-dest'] || firstLeg['j-arr'] || '';
+
+        const dutyValues = calculateDutyValues(std, flt, dep, dest) || {};
+
+        if (dutyValues.fc) safeSet('j-duty-start', dutyValues.fc);
+        if (dutyValues.cc) safeSet('j-cc-duty-start', dutyValues.cc);
+        if (dutyValues.max) safeSet('j-max-fdp', dutyValues.max);
+        if (dutyValues.ccMax && typeof setCCMaxFDP === 'function') setCCMaxFDP(dutyValues.ccMax);
+    }
+}
+    
+    // Show the modal immediately with a loading message
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 20px;">Fetching crew from Skyplan...</td></tr>';
+    modal.style.display = 'flex';
+
+    // 1. FETCH CREW IF THEY ARE MISSING (Borrowed from your PDF generator)
+    let activeCrewList = typeof getUniqueDayCrew === 'function' ? getUniqueDayCrew(legs) : (window.crewData || []);
+    
+    if (activeCrewList.length < 2) {
+        try {
+            const token = typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken() : null;
+            if (token) {
+                const flightIdsToFetch = [];
+                legs.forEach(leg => {
+                    const id = leg.externalFlightId || leg.flightId || leg.skyplanFlightId || leg.ID || leg.id;
+                    if (id && !flightIdsToFetch.includes(id)) flightIdsToFetch.push(id);
+                });
+                if (flightIdsToFetch.length === 0 && typeof window.currentExternalFlightId !== 'undefined' && window.currentExternalFlightId) {
+                    flightIdsToFetch.push(window.currentExternalFlightId);
+                }
+
+                if (flightIdsToFetch.length > 0) {
+                    const resp = await fetch('https://kcskyplanapi.airastana.com/api/v1/flights-crew-members', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                        body: JSON.stringify({ FlightIDs: flightIdsToFetch })
+                    });
+
+                    if (resp.ok) {
+                        const data = await resp.json();
+                        const allFetchedMembers = [];
+                        (data.FlightsCrewMembers || []).forEach(fItem => {
+                            if (Array.isArray(fItem.CrewMembers)) allFetchedMembers.push(...fItem.CrewMembers);
+                        });
+                        if (allFetchedMembers.length > 0) {
+                            window.crewData = allFetchedMembers;
+                        }
+                    }
+                }
+            }
+        } catch(e) {
+            console.warn("Failed to fetch crew manifest:", e);
+        }
+    }
+
+    // 2. BULLETPROOF TIME PARSER
+    const safeParseTime = (str) => {
+        if (!str || typeof str !== 'string') return 0;
+        
+        // PRIORITY 1: Force strict local parsing. 
+        // If there is a colon, split it and do the math manually. 
+        // This prevents global functions from injecting timezone bugs or returning 0.
+        if (str.includes(':')) {
+            const parts = str.split(':');
+            const h = parseInt(parts[0], 10);
+            const m = parseInt(parts[1], 10);
+            if (!isNaN(h) && !isNaN(m)) {
+                return (h * 60) + m;
+            }
+        }
+        
+        // PRIORITY 2: Fallbacks just in case
+        if (typeof parseTimeStr === 'function') {
+            const val = parseTimeStr(str);
+            if (!isNaN(val)) return val;
+        }
+        return 0;
+    };
+
+    const safeMinsToTime = (mins) => {
+        if (typeof minsToTime === 'function') return minsToTime(mins);
+        const h = Math.floor(mins / 60).toString().padStart(2, '0');
+        const m = (mins % 60).toString().padStart(2, '0');
+        return `${h}:${m}`;
+    };
+
+    // 3. DO THE MATH
+    const fcStartStr = document.getElementById('j-duty-start')?.value || "00:00";
+    const ccStartStr = document.getElementById('j-cc-duty-start')?.value || fcStartStr;
+    const fcStartMins = safeParseTime(fcStartStr);
+    const ccStartMins = safeParseTime(ccStartStr);
+
+    const fcMaxFdp = document.getElementById('j-max-fdp')?.value || "11:00";
+    const ccMaxFdp = document.getElementById('j-cc-max-fdp-hidden')?.value || fcMaxFdp;
+
+    // FIX: Grab the On-Blocks time from the LIVE screen first. If empty, fall back to the saved legs.
+    let inTimeStr = document.getElementById('j-in')?.value;
+    if (!inTimeStr && legs.length > 0) {
+        inTimeStr = legs[legs.length - 1]['j-in'];
+    }
+
+    const getFDP = (startMins) => {
+        if (!inTimeStr || String(inTimeStr).trim() === '') return "00:00";
+        
+        const onBlocksMins = safeParseTime(inTimeStr);
+        if (onBlocksMins === 0 && inTimeStr !== "00:00") return "00:00"; 
+        
+        let diff = onBlocksMins - startMins;
+        if (diff < 0) diff += 1440; // Crossed midnight
+        return safeMinsToTime(diff);
+    };
+
+    const fcCalculatedDuty = getFDP(fcStartMins);
+    const ccCalculatedDuty = getFDP(ccStartMins);
+
+    // FIX: Grab Night Duty directly from the live screen as well!
+    let totalNightStr = document.getElementById('j-night')?.value;
+    if (!totalNightStr && legs.length > 0) {
+        // Fall back to calculator if the box on screen is empty
+        totalNightStr = typeof getNightDutyForCrew === 'function' ? getNightDutyForCrew(fcStartMins) : "00:00";
+    }
+    const fcCalculatedNight = totalNightStr || "00:00";
+    const ccCalculatedNight = totalNightStr || "00:00";
+
+    // 4. POPULATE THE UI
+    tbody.innerHTML = ''; // Clear the loading message
+
+    (window.crewData || []).forEach(crew => {
+        const safeId = crew.EmployeeID || crew.id || "";
+        const safePos = crew.Position || crew.pos || "";
+        let safeName = crew.name || "";
+        if (!safeName && crew.FirstName) safeName = `${crew.FirstName} ${crew.LastName || ""}`.trim();
+
+        const posUpper = safePos.toUpperCase();
+        const isFC = ['CP', 'FO', 'CAPT', 'F/O'].includes(posUpper);
+        const isCC = !isFC; 
+                     
+        // Insert proper math durations
+        const duty = crew.isManuallyEdited ? crew.dutyTime : (isCC ? ccCalculatedDuty : fcCalculatedDuty);
+        const maxFdp = crew.isManuallyEdited ? crew.maxFdp : (isCC ? ccMaxFdp : fcMaxFdp);
+        const night = crew.isManuallyEdited ? crew.nightTime : (isCC ? ccCalculatedNight : fcCalculatedNight);
+        
+        const status = crew.status || (posUpper === 'DHC' || posUpper === 'DEADHEAD' ? 'DHC' : 'OP');
+
+        addCrewRowToUI(safeId, safePos, safeName, status, duty, night, maxFdp);
+    });
+
+    if (!window.crewData || window.crewData.length === 0) addNewCrewRow();
+};
+
+window.closeCrewPopup = function() {
+    document.getElementById('crew-modal').style.display = 'none';
+};
+
+window.addCrewRowToUI = function(id, pos, name, status, duty, night, maxFdp) {
+    const tbody = document.getElementById('crew-modal-body');
+    const tr = document.createElement('tr');
+    
+    tr.innerHTML = `
+        <td><input type="text" class="crew-input crew-id" value="${id}" placeholder="ID"></td>
+        <td><input type="text" class="crew-input crew-pos" value="${pos}" placeholder="POS" style="width: 60px;"></td>
+        <td><input type="text" class="crew-input crew-name" value="${name}" placeholder="Name"></td>
+        <td>
+            <select class="crew-input crew-status">
+                <option value="OP" ${status === 'OP' ? 'selected' : ''}>OP</option>
+                <option value="DHC" ${status === 'DHC' ? 'selected' : ''}>DHC</option>
+            </select>
+        </td>
+        <td><input type="time" class="crew-input crew-duty" value="${duty}"></td>
+        <td><input type="time" class="crew-input crew-night" value="${night}"></td>
+        <td><input type="time" class="crew-input crew-maxfdp" value="${maxFdp}"></td>
+        <td><button onclick="this.closest('tr').remove()" style="background: none; border: none; color: red; cursor: pointer; font-weight: bold;">X</button></td>
+    `;
+    tbody.appendChild(tr);
+};
+
+window.addNewCrewRow = function() {
+    // Defaults for a blank manually added row
+    addCrewRowToUI("", "", "", "DHC", "00:00", "00:00", "00:00");
+};
+
+window.saveCrewAndFinalize = function() {
+    const rows = document.querySelectorAll('#crew-modal-body tr');
+    let updatedCrewData = [];
+
+    rows.forEach((row, index) => {
+        const idInput = row.querySelector('.crew-id').value.trim();
+        const nameInput = row.querySelector('.crew-name').value.trim();
+        const posInput = row.querySelector('.crew-pos').value.trim();
+        
+        if (idInput || nameInput) {
+            let originalCrew = window.crewData[index] || {};
+            const nameParts = nameInput.split(' ');
+            const fName = nameParts[0] || "";
+            const lName = nameParts.slice(1).join(' ') || "";
+
+            updatedCrewData.push({
+                ...originalCrew,
+                
+                // Set a flag so the rest of the system knows this was verified by a human
+                isManuallyEdited: true, 
+                
+                EmployeeID: idInput, id: idInput, ID: idInput,
+                Position: posInput, pos: posInput, POS: posInput,
+                FirstName: fName, LastName: lName, name: nameInput, Name: nameInput, fullName: nameInput, FullName: nameInput, crewName: nameInput,
+                
+                status: row.querySelector('.crew-status').value,
+                dutyTime: row.querySelector('.crew-duty').value,
+                nightTime: row.querySelector('.crew-night').value,
+                maxFdp: row.querySelector('.crew-maxfdp').value
+            });
+        }
+    });
+
+    window.crewData = updatedCrewData;
+    closeCrewPopup();
+
+    if (typeof downloadJourneyLog === 'function') downloadJourneyLog('email');
+};
+
+window.downloadJourneyLog = async function(mode = 'download') {
         const safeEl = id => typeof el === 'function' ? el(id) : document.getElementById(id);
         const legs = (typeof dailyLegs !== 'undefined' && Array.isArray(dailyLegs)) ? dailyLegs : [];
         
@@ -4875,7 +5132,7 @@ const RELEASE_NOTES = {
                 shouldHideDutyTimes = false;
             }
             
-            // 3. ONLINE FALLBACK FETCH (FETCH ALL LEGS ACROSS THE JOURNEY)
+            // 3. ONLINE FALLBACK FETCH
             if (activeCrewList.length < 2) {
                 try {
                     const token = typeof getValidSkyplanToken === 'function' ? await getValidSkyplanToken() : null;
@@ -5098,7 +5355,8 @@ const RELEASE_NOTES = {
             const fuelRefY = (findAnchor(textItems, 'Init') || findAnchor(textItems, 'UplfW') || [0,0,0,0,0, 480 + headerDrop])[5] - headerDrop;
 
             const logColumnDefs = [
-                { search: 'ATD', keys: ['j-atd'], shiftX: -5, category: 'main' },
+                // FIX: ATD now strictly maps to j-out (Off-Block) instead of j-atd, preventing Take-Off duplication
+                { search: 'ATD', keys: ['j-out'], shiftX: -5, category: 'main' },
                 { search: 'ATA', keys: ['j-in'], shiftX: -5, category: 'main' },
                 { search: 'Off-Block', keys: ['j-out'], shiftX: -5, category: 'main' },
                 { search: 'TKOF', keys: ['j-off'], shiftX: -5, category: 'main' },
@@ -5187,19 +5445,21 @@ const RELEASE_NOTES = {
                 return positionRank[p] ?? 99;
             };
 
-            const sortedCrew = [...activeCrewList].sort((a, b) => getCrewRank(a.Position) - getCrewRank(b.Position));
-            const extractEmpId = m => m.EmployeeID || m.EmployeeId || m.StaffNo || m.StaffNumber || m.Code || m.Id || '';
-            
+            if (window.crewData && window.crewData.some(m => m.isManuallyEdited)) {
+                activeCrewList = window.crewData;
+            }
 
+            const sortedCrew = [...activeCrewList].sort((a, b) => getCrewRank(a.Position) - getCrewRank(b.Position));
+            const extractEmpId = m => m.EmployeeID || m.EmployeeId || m.StaffNo || m.StaffNumber || m.Code || m.Id || m.id || '';
+            
             sortedCrew.forEach((member, i) => {
-                const crewCount = sortedCrew.length;
                 const baseRowGap = journeyConfig?.rowGap || 17;
                 const y = crewBaselineY - (i * baseRowGap);
                 
-                let posUpper = String(member.Position || '').trim().toUpperCase();
-                const isDHC = posUpper === 'DHC' || posUpper === 'DEADHEAD';
+                let posUpper = String(member.Position || member.pos || '').trim().toUpperCase();
                 
-                // Display mappings
+                const isDHC = posUpper === 'DHC' || posUpper === 'DEADHEAD' || member.status === 'DHC';
+                
                 if (posUpper === 'IFS') posUpper = 'IS';
                 if (['CS', 'PURSER'].includes(posUpper)) posUpper = 'PU';
 
@@ -5212,19 +5472,25 @@ const RELEASE_NOTES = {
 
                     page.drawText(staffNo, { x: opX - 175, y, size: nameFontSize, font });
                     page.drawText(posUpper, { x: opX - 140, y, size: nameFontSize, font });
-                    page.drawText(`${member.FirstName || ''} ${member.LastName || ''}`.trim().toUpperCase(), { x: opX - 125, y, size: nameFontSize, font });
                     
-                    // DHC does NOT get marked as OP
-                    if (!isDHC) {
-                        page.drawText("OP", { x: opX, y, size: nameFontSize, font });
-                    }
+                    const printName = member.FirstName ? `${member.FirstName} ${member.LastName || ''}` : (member.name || member.Name || '');
+                    page.drawText(printName.trim().toUpperCase(), { x: opX - 125, y, size: nameFontSize, font });
+                    
+                    // FIX: Prints exact status from the popup (OP or DHC)
+                    const printStatus = member.status ? String(member.status).toUpperCase() : (isDHC ? "DHC" : "OP");
+                    page.drawText(printStatus, { x: opX, y, size: nameFontSize, font });
                 }
                 
-                // DHC does NOT log Duty Times, Night Duty, FDP Limits or Sectors
-                if (!shouldHideDutyTimes && !isDHC) {
-                    if (crewCols['Duty time']) page.drawText(getFDP(myStart), { x: crewCols['Duty time'], y, size: nameFontSize, font });
-                    if (crewCols['Night duty']) page.drawText(typeof getNightDutyForCrew === 'function' ? getNightDutyForCrew(myStart) : '', { x: crewCols['Night duty'], y, size: nameFontSize, font });
-                    if (crewCols['Alwd. time']) page.drawText(isFC ? (safeEl('j-max-fdp')?.value || '') : (safeEl('j-cc-max-fdp-hidden')?.value || ''), { x: crewCols['Alwd. time'], y, size: nameFontSize, font });
+                // FIX: DHC Crew now have their Duty Times, Night Duty, and FDP limits printed!
+                if (!shouldHideDutyTimes) {
+                    
+                    const finalDutyTime = member.isManuallyEdited ? (member.dutyTime || "") : getFDP(myStart);
+                    const finalNightDuty = member.isManuallyEdited ? (member.nightTime || "") : (typeof getNightDutyForCrew === 'function' ? getNightDutyForCrew(myStart) : '');
+                    const finalMaxFdp = member.isManuallyEdited ? (member.maxFdp || "") : (isFC ? (safeEl('j-max-fdp')?.value || '') : (safeEl('j-cc-max-fdp-hidden')?.value || ''));
+
+                    if (crewCols['Duty time']) page.drawText(finalDutyTime, { x: crewCols['Duty time'], y, size: nameFontSize, font });
+                    if (crewCols['Night duty']) page.drawText(finalNightDuty, { x: crewCols['Night duty'], y, size: nameFontSize, font });
+                    if (crewCols['Alwd. time']) page.drawText(finalMaxFdp, { x: crewCols['Alwd. time'], y, size: nameFontSize, font });
                     if (crewCols['LEGS']) page.drawText(sectorsString, { x: crewCols['LEGS'], y, size: nameFontSize, font });
                 }
             });
@@ -5280,7 +5546,6 @@ const RELEASE_NOTES = {
             }
         }
     };
-
 // ==========================================
 // 11. Download Managment
 // ==========================================

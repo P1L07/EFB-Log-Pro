@@ -928,6 +928,37 @@ button:disabled,
     from { transform: translateX(0); opacity: 1; }
     to { transform: translateX(100%); opacity: 0; }
 }
+
+.modal-overlay {
+    position: fixed;
+    top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    z-index: 9999;
+    backdrop-filter: blur(3px);
+}
+
+.modal-content {
+    background: var(--panel);
+    padding: 20px;
+    border-radius: 16px;
+    border: 1px solid var(--border);
+    box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+    color: var(--text);
+}
+
+.crew-input {
+    width: 100%;
+    padding: 5px;
+    box-sizing: border-box;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--input);
+    color: var(--text);
+}
+
 </style>
 </head>
 <body>
@@ -1213,6 +1244,9 @@ button:disabled,
         <section id="section-journey" class="tool-section">
             <input type="hidden" id="j-flt"><input type="hidden" id="j-reg"><input type="hidden" id="j-date">
             <input type="hidden" id="j-dep"><input type="hidden" id="j-dest"><input type="hidden" id="j-altn">
+            <input type="hidden" id="j-duty-start" class="input" style="color:var(--accent); font-weight:bold;">
+            <input type="hidden" id="j-cc-duty-start" class="input" style="color:var(--accent); font-weight:bold;"> 
+            <input type="hidden" id="j-max-fdp" class="input" style="color:var(--accent); font-weight:bold;">
             <input type="hidden" id="j-cc-max-fdp-hidden" value="00:00">
             <input type="hidden" id="j-std">
             <input type="hidden" id="j-flt-alt" class="input">
@@ -1287,33 +1321,46 @@ button:disabled,
                     </table>
                 </div>
 
-
-                <h3>Duty Settings & Crew</h3>
-                <div class="grid-row" style="margin-bottom:10px">
-                    <div class="field">
-                        <label>FC Report Time(AUTO)</label>
-                        <input type="time" id="j-duty-start" class="input" style="color:var(--accent); font-weight:bold;"> 
-                    </div>
-
-                    <div class="field">
-                        <label>CC Report Time(AUTO)</label>
-                        <input type="time" id="j-cc-duty-start" class="input" style="color:var(--accent); font-weight:bold;">
-                    </div>
-
-                    <div class="field">
-                        <label>Max FDP(AUTO)</label>
-                        <input type="time" id="j-max-fdp" class="input" style="color:var(--accent); font-weight:bold;">
-                    </div>
-                </div>
-
                 <div class="grid-row" style="margin-top:15px;" style="margin-bottom:10px;">
                         <input type="hidden" id="j-fc-count">
                         <input type="hidden" id="j-cc-count">
                     </div>
-                <div class="btn-group" style="margin-top: 20px;">
-                    <button class="btn btn-save" onclick="downloadJourneyLog('email')">
-                        Finalize Journey Log
-                    </button>
+                <div class="btn-group">
+                        <button class="btn btn-email" onclick="openCrewPopup()">Finalize Journeylog</button>
+                </div>
+                <!-- CREW POPUP MODAL (Hidden by default) -->
+                <div id="crew-modal" class="modal-overlay" style="display: none;">
+                    <div class="modal-content" style="max-width: 900px; width: 95%;">
+                        <div class="modal-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 15px;">
+                            <h2 style="margin: 0;">Crewmembers</h2>
+                            <button onclick="closeCrewPopup()" style="background: none; border: none; font-size: 24px; cursor: pointer;">&times;</button>
+                        </div>
+                        
+                        <div class="table-container" style="max-height: 60vh; overflow-y: auto;">
+                            <table style="width: 100%; text-align: left;">
+                                <thead>
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>POS</th>
+                                        <th>Name</th>
+                                        <th>Status</th>
+                                        <th>Duty Time</th>
+                                        <th>Night Time</th>
+                                        <th>Max FDP</th>
+                                        <th>Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="crew-modal-body">
+                                    <!-- Dynamic rows will be injected here -->
+                                </tbody>
+                            </table>
+                            <button class="btn" style="margin-top: 15px; background: #e0e0e0; color: #333;" onclick="addNewCrewRow()">+ Add New Member</button>
+                        </div>
+                        
+                        <div class="modal-footer" style="margin-top: 20px; text-align: right; border-top: 1px solid var(--border); padding-top: 15px;">
+                            <button class="btn btn-save" onclick="saveCrewAndFinalize()">Save & Finalize Log</button>
+                        </div>
+                    </div>
                 </div>
                 <div style="margin-bottom: 10px; display: flex; align-items: center; gap: 10px;">
                     <input type="hidden" id="j-template-rows">
